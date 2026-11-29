@@ -42,12 +42,18 @@ type Pulse = {
   returningPatients: number;
   bookedMinutes: number;
   availableMinutes: number;
+  collectedCents?: number;
+  paymentCount?: number;
+  depositsCents?: number;
+  depositCount?: number;
+  timeZone?: string;
   links?: {
     utilisation?: string;
     rebook?: string;
     unsigned?: string;
     unpaid?: string;
     mix?: string;
+    finance?: string;
   };
 };
 
@@ -690,10 +696,35 @@ export default function TodayPage() {
                       </strong>
                       <span>New / return</span>
                     </Link>
+                    {me?.role === "OWNER" ? (
+                      <Link
+                        href={pulseHrefForRole(
+                          "finance",
+                          me?.role,
+                          pulse.links?.finance ?? "/app/finance",
+                        )}
+                        className="pulse-metric"
+                      >
+                        <strong>
+                          £{((pulse.collectedCents ?? 0) / 100).toFixed(0)}
+                        </strong>
+                        <span>Collected this week</span>
+                      </Link>
+                    ) : null}
                   </div>
                   <p className="muted pulse-meta">
                     {pulse.bookedMinutes}/{pulse.availableMinutes} min booked
                     this week
+                    {me?.role === "OWNER" && (pulse.depositsCents ?? 0) > 0
+                      ? ` · £${((pulse.depositsCents ?? 0) / 100).toFixed(0)} deposits`
+                      : ""}
+                    {me?.role === "OWNER" ? (
+                      <>
+                        {" "}
+                        ·{" "}
+                        <Link href="/app/finance">Open finance →</Link>
+                      </>
+                    ) : null}
                   </p>
                 </>
               ) : null}

@@ -93,10 +93,11 @@ describe("section ordering helpers", () => {
 });
 
 describe("pulse links", () => {
-  it("includes deep-links for unsigned and unpaid", () => {
+  it("includes deep-links for unsigned, unpaid, and finance", () => {
     const links = pulseLinksPayload();
     assert.equal(links.unsigned, "/app/notes?status=DRAFT");
     assert.equal(links.unpaid, "/app/money?status=unpaid");
-    assert.equal(PULSE_METRIC_LINKS.length, 5);
+    assert.equal(links.finance, "/app/finance");
+    assert.equal(PULSE_METRIC_LINKS.length, 6);
   });
 });

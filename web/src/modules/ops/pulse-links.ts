@@ -16,6 +16,7 @@ export const PULSE_METRIC_LINKS: PulseMetricLink[] = [
   { id: "unsigned", label: "Unsigned", href: "/app/notes?status=DRAFT" },
   { id: "unpaid", label: "Unpaid", href: "/app/money?status=unpaid" },
   { id: "mix", label: "New / return", href: "/app/patients" },
+  { id: "finance", label: "Finance", href: "/app/finance" },
 ];
 
 /** Role-aware overrides when a metric destination is clinician- or desk-only. */
@@ -26,6 +27,9 @@ export function pulseHrefForRole(
 ) {
   if (metricId === "unsigned" && role === "RECEPTION") return "/app/tasks";
   if (metricId === "unpaid" && role === "PRACTITIONER") return "/app";
+  if (metricId === "finance" && role !== "OWNER") {
+    return "/app/money?status=unpaid";
+  }
   return fallback;
 }
 
