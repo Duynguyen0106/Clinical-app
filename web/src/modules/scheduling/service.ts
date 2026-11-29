@@ -1257,8 +1257,9 @@ export async function publicBook(slug: string, input: z.infer<typeof publicBookS
   const clinic = await prisma.clinic.findUnique({ where: { slug } });
   if (!clinic) throw notFound("Clinic not found");
 
-  // Booking mutations set GUC via withScheduleLocks / withClinicTransaction.
-  // Do not wrap the whole handler in an interactive tx (Cloudflare 1102).
+  // Booking mutations use withScheduleLocks / withClinicTransaction.
+  // On Workers those skip interactive Neon txs (Cloudflare 1101/1102 →
+  // "Server overloaded"); do not wrap this handler in another $transaction.
   const type = await prisma.appointmentType.findFirst({
     where: {
       id: input.appointmentTypeId,
@@ -1386,14 +1387,19 @@ export async function publicBook(slug: string, input: z.infer<typeof publicBookS
     endsAt,
   });
 
-  const deposit = await resolveDepositRequirement({
-    clinicId: clinic.id,
-    appointmentTypeId: type.id,
-    patientId: patient.id,
-    isOnline: true,
-  });
+  const { canCollectOnlineDeposit } = await import("@/modules/billing/deposits");
+  const deposit = canCollectOnlineDeposit(clinic)
+    ? await resolveDepositRequirement({
+        clinicId: clinic.id,
+        appointmentTypeId: type.id,
+        patientId: patient.id,
+        isOnline: true,
+      })
+    : { required: false, cents: 0, policy };
 
-  const appointment = await withScheduleLocks(
+  // Keep the lock body tiny: conflict check + insert only (no relation include).
+  // Heavy includes / email / deposit checkout run after the lock returns.
+  const created = await withScheduleLocks(
     prisma,
     {
       practitionerId: input.practitionerId,
@@ -1431,16 +1437,10 @@ export async function publicBook(slug: string, input: z.infer<typeof publicBookS
             : DepositStatus.NONE,
           ...(promoPercentOff ? { promoPercentOff } : {}),
         },
-        include: {
-          patient: true,
-          practitioner: true,
-          appointmentType: true,
-          room: true,
-          clinic: true,
-        },
       });
     },
   );
+  const appointment = created;
 
   const { recordScheduleAudit } = await import("./audit");
   await recordScheduleAudit({
