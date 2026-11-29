@@ -83,6 +83,8 @@ export function PublicBookingFlow({ slug, embed = false }: Props) {
   const {
     siteKey: captchaSiteKey,
     required: captchaRequired,
+    loaded: captchaLoaded,
+    loadError: captchaLoadError,
   } = useTurnstileConfig();
   const [policyText, setPolicyText] = useState<string | null>(null);
   /** Returning patient — identity fields locked from sealed token. */
@@ -246,6 +248,14 @@ export function PublicBookingFlow({ slug, embed = false }: Props) {
 
   async function confirm() {
     if (!clinic || !privacy) return;
+    if (!captchaLoaded) {
+      setError("Security check is still loading — try again in a moment.");
+      return;
+    }
+    if (captchaLoadError) {
+      setError("Security check could not load — refresh the page and try again.");
+      return;
+    }
     if (captchaRequired && !captchaToken) {
       setError("Complete the security check before booking.");
       return;
@@ -582,6 +592,12 @@ export function PublicBookingFlow({ slug, embed = false }: Props) {
                 siteKey={captchaSiteKey}
                 onToken={setCaptchaToken}
               />
+              {captchaLoadError ? (
+                <p className="form-error">
+                  Security check could not load — refresh the page and try
+                  again.
+                </p>
+              ) : null}
               <button
                 type="button"
                 className="btn-primary"
@@ -590,11 +606,17 @@ export function PublicBookingFlow({ slug, embed = false }: Props) {
                   !name ||
                   !email ||
                   !privacy ||
+                  !captchaLoaded ||
+                  captchaLoadError ||
                   (captchaRequired && !captchaToken)
                 }
                 onClick={() => void confirm()}
               >
-                {busy ? "Booking…" : "Confirm booking"}
+                {busy
+                  ? "Booking…"
+                  : !captchaLoaded
+                    ? "Loading security check…"
+                    : "Confirm booking"}
               </button>
               <button
                 type="button"

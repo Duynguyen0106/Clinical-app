@@ -19,10 +19,20 @@ export default function ForgotPasswordPage() {
   const {
     siteKey: captchaSiteKey,
     required: captchaRequired,
+    loaded: captchaLoaded,
+    loadError: captchaLoadError,
   } = useTurnstileConfig();
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
+    if (!captchaLoaded) {
+      setError("Security check is still loading — try again in a moment.");
+      return;
+    }
+    if (captchaLoadError) {
+      setError("Security check could not load — refresh the page and try again.");
+      return;
+    }
     if (captchaRequired && !captchaToken) {
       setError("Complete the security check first.");
       return;
@@ -70,14 +80,28 @@ export default function ForgotPasswordPage() {
           />
         </label>
         <TurnstileField siteKey={captchaSiteKey} onToken={setCaptchaToken} />
+        {captchaLoadError ? (
+          <p className="form-error">
+            Security check could not load — refresh the page and try again.
+          </p>
+        ) : null}
         {error ? <p className="form-error">{error}</p> : null}
         {message ? <p className="alert-line">{message}</p> : null}
         <button
           type="submit"
           className="btn-primary"
-          disabled={busy || (captchaRequired && !captchaToken)}
+          disabled={
+            busy ||
+            !captchaLoaded ||
+            captchaLoadError ||
+            (captchaRequired && !captchaToken)
+          }
         >
-          {busy ? "Sending…" : "Send reset link"}
+          {busy
+            ? "Sending…"
+            : !captchaLoaded
+              ? "Loading security check…"
+              : "Send reset link"}
         </button>
         <Link href="/login" className="btn-ghost">
           Back to sign in

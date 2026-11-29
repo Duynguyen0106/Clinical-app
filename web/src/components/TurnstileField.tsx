@@ -106,9 +106,12 @@ export function turnstileEnabledInBrowser() {
 
 /** Load Turnstile site key / required flag from the Worker at runtime. */
 export function useTurnstileConfig() {
+  // Until /public/captcha resolves, treat captcha as pending so forms cannot
+  // race ahead when the site key only exists as a Worker runtime secret.
   const [siteKey, setSiteKey] = useState<string | null>(BUILD_SITE_KEY || null);
   const [required, setRequired] = useState(Boolean(BUILD_SITE_KEY));
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -117,14 +120,21 @@ export function useTurnstileConfig() {
     })
       .then((d) => {
         if (cancelled) return;
-        setSiteKey(d.siteKey?.trim() || BUILD_SITE_KEY || null);
-        setRequired(Boolean(d.required && (d.siteKey?.trim() || BUILD_SITE_KEY)));
+        const key = d.siteKey?.trim() || BUILD_SITE_KEY || null;
+        setSiteKey(key);
+        setRequired(Boolean(d.required && key));
+        setLoadError(false);
         setLoaded(true);
       })
       .catch(() => {
         if (cancelled) return;
-        setSiteKey(BUILD_SITE_KEY || null);
-        setRequired(Boolean(BUILD_SITE_KEY));
+        const key = BUILD_SITE_KEY || null;
+        setSiteKey(key);
+        // Fail closed when the runtime config is unreachable and we have no
+        // build-time key — otherwise booking would skip captcha while the
+        // server still requires a token.
+        setRequired(true);
+        setLoadError(!key);
         setLoaded(true);
       });
     return () => {
@@ -132,5 +142,5 @@ export function useTurnstileConfig() {
     };
   }, []);
 
-  return { siteKey, required, loaded };
+  return { siteKey, required, loaded, loadError };
 }

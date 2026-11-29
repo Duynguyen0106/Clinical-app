@@ -1488,8 +1488,39 @@ export async function publicBook(slug: string, input: z.infer<typeof publicBookS
       depositCheckout = await createDepositCheckout({
         appointmentId: appointment.id,
       });
+      // Payment rails unavailable after the requirement was resolved — do not
+      // leave the appointment stuck in REQUIRED with no way for the patient
+      // to pay.
+      if (depositCheckout?.status === "unavailable") {
+        await prisma.appointment.update({
+          where: { id: appointment.id },
+          data: {
+            depositStatus: DepositStatus.NONE,
+            depositCents: 0,
+            depositPaidAt: null,
+          },
+        });
+        depositCheckout = {
+          status: "none",
+          depositCents: 0,
+          checkoutUrl: null,
+        };
+      }
     } catch (err) {
       console.error("Deposit checkout failed", err);
+      try {
+        await prisma.appointment.update({
+          where: { id: appointment.id },
+          data: {
+            depositStatus: DepositStatus.NONE,
+            depositCents: 0,
+            depositPaidAt: null,
+          },
+        });
+      } catch (clearErr) {
+        console.error("Failed to clear unavailable deposit", clearErr);
+      }
+      depositCheckout = null;
     }
   }
 

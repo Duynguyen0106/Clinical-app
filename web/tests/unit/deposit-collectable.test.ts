@@ -63,4 +63,16 @@ describe("canCollectOnlineDeposit", () => {
     process.env.STRIPE_SECRET_KEY = "sk_test_x";
     assert.equal(canCollectOnlineDeposit(completeBanks), true);
   });
+
+  it("blocks console deposits in production", () => {
+    process.env.PAYMENT_PROVIDER = "console";
+    const prevEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      assert.equal(canCollectOnlineDeposit(completeBanks), false);
+    } finally {
+      if (prevEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevEnv;
+    }
+  });
 });

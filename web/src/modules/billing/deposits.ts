@@ -249,7 +249,13 @@ export async function createDepositCheckout(opts: {
   if (provider === "stripe") {
     const key = process.env.STRIPE_SECRET_KEY?.trim();
     if (!key) {
-      throw badRequest("STRIPE_SECRET_KEY is not configured");
+      // Match bank_transfer: do not hard-fail booking when Stripe is unset.
+      return {
+        status: "unavailable" as const,
+        depositCents: apt.depositCents,
+        checkoutUrl: null as string | null,
+        provider: "stripe" as const,
+      };
     }
     const params = new URLSearchParams();
     params.set("mode", "payment");

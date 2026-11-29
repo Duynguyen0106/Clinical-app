@@ -224,6 +224,8 @@ export default function FinancePage() {
       if (!validity.ok) {
         if (!validity.soft || opts?.showValidationErrors) {
           setError(validity.message ?? "Choose a valid period");
+          // Hard validation failures must not keep a previous period's totals.
+          setReport(null);
         }
         return;
       }
