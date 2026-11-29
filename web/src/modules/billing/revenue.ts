@@ -272,8 +272,27 @@ export async function getRevenueReport(
     invoice: { clinicId: ctx.clinicId },
   };
 
-  const [paymentAgg, payments, depositAgg, unpaidAgg] = await Promise.all([
+  const unpaidStatuses = {
+    clinicId: ctx.clinicId,
+    status: { in: [InvoiceStatus.DRAFT, InvoiceStatus.SENT] },
+  };
+
+  const [
+    paymentAgg,
+    methodGroups,
+    payments,
+    depositAgg,
+    unpaidAgg,
+    periodUnpaidAgg,
+  ] = await Promise.all([
     prisma.payment.aggregate({
+      where: paymentWhere,
+      _sum: { amountCents: true },
+      _count: { _all: true },
+    }),
+    // Method split is always complete (SQL groupBy) — not subject to row cap.
+    prisma.payment.groupBy({
+      by: ["method"],
       where: paymentWhere,
       _sum: { amountCents: true },
       _count: { _all: true },
@@ -310,9 +329,21 @@ export async function getRevenueReport(
       _count: { _all: true },
     }),
     prisma.invoice.aggregate({
+      where: unpaidStatuses,
+      _sum: { amountCents: true },
+      _count: { _all: true },
+    }),
+    // Still-open invoices first issued (or created if never issued) in period.
+    prisma.invoice.aggregate({
       where: {
-        clinicId: ctx.clinicId,
-        status: { in: [InvoiceStatus.DRAFT, InvoiceStatus.SENT] },
+        ...unpaidStatuses,
+        OR: [
+          { issuedAt: { gte: period.from, lt: period.to } },
+          {
+            issuedAt: null,
+            createdAt: { gte: period.from, lt: period.to },
+          },
+        ],
       },
       _sum: { amountCents: true },
       _count: { _all: true },
@@ -323,7 +354,6 @@ export async function getRevenueReport(
   const collectedCents = paymentAgg._sum.amountCents ?? 0;
   const truncated = paymentCount > payments.length;
 
-  const byMethodMap = new Map<string, Bucket>();
   const byDayMap = new Map<string, Bucket>();
   const byMonthMap = new Map<string, Bucket>();
   const byPractitionerMap = new Map<
@@ -333,8 +363,6 @@ export async function getRevenueReport(
   const byServiceMap = new Map<string, Bucket & { name: string }>();
 
   for (const p of payments) {
-    bump(byMethodMap, p.method || "other", p.amountCents);
-
     const dayKey = clinicDateKey(p.paidAt, timeZone);
     bump(byDayMap, dayKey, p.amountCents);
     bump(byMonthMap, dayKey.slice(0, 7), p.amountCents);
@@ -383,13 +411,14 @@ export async function getRevenueReport(
 
   const depositsCents = depositAgg._sum.depositCents ?? 0;
   const outstandingCents = unpaidAgg._sum.amountCents ?? 0;
+  const periodOutstandingCents = periodUnpaidAgg._sum.amountCents ?? 0;
 
-  const byMethod = [...byMethodMap.entries()]
-    .map(([method, b]) => ({
-      method,
-      label: methodLabel(method),
-      amountCents: b.amountCents,
-      count: b.count,
+  const byMethod = methodGroups
+    .map((g) => ({
+      method: g.method || "other",
+      label: methodLabel(g.method || "other"),
+      amountCents: g._sum.amountCents ?? 0,
+      count: g._count._all,
     }))
     .sort((a, b) => b.amountCents - a.amountCents);
 
@@ -441,11 +470,18 @@ export async function getRevenueReport(
       paymentCount,
       depositsCents,
       depositCount: depositAgg._count._all,
+      /** Snapshot: all open DRAFT/SENT invoices (not period-filtered). */
       outstandingCents,
       unpaidInvoiceCount: unpaidAgg._count._all,
+      /** Open invoices first issued/created in this period. */
+      periodOutstandingCents,
+      periodUnpaidInvoiceCount: periodUnpaidAgg._count._all,
     },
+    /** True when day/practitioner/service splits used a capped payment scan. */
     truncated,
     breakdownPaymentCount: payments.length,
+    /** Method split is always complete via SQL groupBy. */
+    methodComplete: true,
     byMethod,
     byDay: period.preset === "year" ? [] : byDay,
     byMonth: period.preset === "year" ? byMonth : [],

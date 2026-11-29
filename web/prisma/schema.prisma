@@ -786,4 +786,7 @@ model Payment {
   paidAt      DateTime @default(now())
 
   invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([paidAt])
+  @@index([invoiceId])
 }

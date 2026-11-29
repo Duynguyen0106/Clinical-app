@@ -1,33 +1,30 @@
 import {
   AppointmentStatus,
+  DepositStatus,
   InvoiceStatus,
   NoteStatus,
 } from "@/generated/prisma/client";
 import { prisma } from "@/server/db";
 import type { AuthContext } from "@/server/auth";
 import { pulseLinksPayload } from "@/modules/ops/pulse-links";
-
-function startOfWeekMonday(d = new Date()) {
-  const x = new Date(d);
-  const day = x.getDay(); // 0 Sun
-  const diff = day === 0 ? -6 : 1 - day;
-  x.setDate(x.getDate() + diff);
-  x.setHours(0, 0, 0, 0);
-  return x;
-}
-
-function endOfWeek(weekStart: Date) {
-  const x = new Date(weekStart);
-  x.setDate(x.getDate() + 7);
-  return x;
-}
+import {
+  addClinicCalendarDays,
+  clinicDayOfWeek,
+  startOfClinicWeek,
+} from "@/modules/scheduling/clinic-time";
 
 /**
- * Five practice pulse metrics for the current clinic week (Mon–Sun).
+ * Five practice pulse metrics for the current clinic week (Mon–Sun),
+ * bounded in the clinic timezone (not the Worker host clock).
  */
 export async function getPracticePulse(ctx: AuthContext) {
-  const weekStart = startOfWeekMonday();
-  const weekEnd = endOfWeek(weekStart);
+  const clinic = await prisma.clinic.findUnique({
+    where: { id: ctx.clinicId },
+    select: { timezone: true },
+  });
+  const timeZone = clinic?.timezone || "Europe/London";
+  const weekStart = startOfClinicWeek(new Date(), timeZone);
+  const weekEnd = addClinicCalendarDays(weekStart, 7, timeZone);
 
   const [
     appointments,
@@ -35,6 +32,8 @@ export async function getPracticePulse(ctx: AuthContext) {
     unsignedNotes,
     unpaidInvoices,
     completedThisWeek,
+    paymentAgg,
+    depositAgg,
   ] = await Promise.all([
     prisma.appointment.findMany({
       where: {
@@ -89,6 +88,24 @@ export async function getPracticePulse(ctx: AuthContext) {
       },
       select: { id: true, patientId: true, endsAt: true },
     }),
+    // Owner business snapshot — week collected invoice payments.
+    prisma.payment.aggregate({
+      where: {
+        paidAt: { gte: weekStart, lt: weekEnd },
+        invoice: { clinicId: ctx.clinicId },
+      },
+      _sum: { amountCents: true },
+      _count: { _all: true },
+    }),
+    prisma.appointment.aggregate({
+      where: {
+        clinicId: ctx.clinicId,
+        depositStatus: DepositStatus.PAID,
+        depositPaidAt: { gte: weekStart, lt: weekEnd },
+      },
+      _sum: { depositCents: true },
+      _count: { _all: true },
+    }),
   ]);
 
   let bookedMinutes = 0;
@@ -101,9 +118,8 @@ export async function getPracticePulse(ctx: AuthContext) {
 
   let availableMinutes = 0;
   for (let i = 0; i < 7; i++) {
-    const day = new Date(weekStart);
-    day.setDate(day.getDate() + i);
-    const dow = day.getDay();
+    const day = addClinicCalendarDays(weekStart, i, timeZone);
+    const dow = clinicDayOfWeek(day, timeZone);
     for (const rule of availabilityRules) {
       if (rule.dayOfWeek === dow) {
         availableMinutes += Math.max(0, rule.endMinute - rule.startMinute);
@@ -180,6 +196,7 @@ export async function getPracticePulse(ctx: AuthContext) {
   return {
     weekStart: weekStart.toISOString(),
     weekEnd: weekEnd.toISOString(),
+    timeZone,
     utilisationPct,
     bookedMinutes: Math.round(bookedMinutes),
     availableMinutes,
@@ -191,6 +208,13 @@ export async function getPracticePulse(ctx: AuthContext) {
     unpaidCents,
     newPatients,
     returningPatients,
-    links: pulseLinksPayload(),
+    collectedCents: paymentAgg._sum.amountCents ?? 0,
+    paymentCount: paymentAgg._count._all,
+    depositsCents: depositAgg._sum.depositCents ?? 0,
+    depositCount: depositAgg._count._all,
+    links: {
+      ...pulseLinksPayload(),
+      finance: "/app/finance",
+    },
   };
 }

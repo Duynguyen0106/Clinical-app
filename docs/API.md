@@ -119,8 +119,9 @@ Pay modes: `NONE` · `SESSION` · `DAY` · `FEE_SHARE`. Employment: `EMPLOYED` �
 | POST | `/waitlist/:id` | `{ action: "accept" \| "decline" }` for offers |
 | DELETE | `/waitlist/:id` | Remove from waitlist |
 | GET | `/ops/tasks` | Unsigned notes, unpaid invoices, missing intake |
-| GET | `/ops/pulse` | Week utilisation, rebook %, unsigned, unpaid, new/return — **OWNER/RECEPTION** |
+| GET | `/ops/pulse` | Clinic-TZ week utilisation, rebook %, unsigned, unpaid, new/return, week collected/deposits — **OWNER/RECEPTION** |
 | GET | `/ops/support` | Support email + launch pointers (staff) |
+| GET | `/finance/revenue?preset=day\|month\|year\|custom&…` | Owner revenue analysis (collected, deposits, outstanding, breakdowns) — **OWNER** |
 
 Cancelling an appointment (`PATCH /appointments/:id` with `status: CANCELLED`) auto-offers the freed slot to the next matching waitlist entry (email + `OFFERED` status).
 

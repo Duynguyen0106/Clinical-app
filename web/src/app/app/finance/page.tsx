@@ -30,9 +30,12 @@ type RevenueReport = {
     depositCount: number;
     outstandingCents: number;
     unpaidInvoiceCount: number;
+    periodOutstandingCents?: number;
+    periodUnpaidInvoiceCount?: number;
   };
   truncated?: boolean;
   breakdownPaymentCount?: number;
+  methodComplete?: boolean;
   byMethod: Array<{
     method: string;
     label: string;
@@ -477,9 +480,9 @@ export default function FinancePage() {
               } collected`}
         </p>
         <p className="pay-hero-hint muted">
-          Collected revenue is invoice payments marked paid in this period.
-          Deposits are listed separately because they are not invoice payments.
-          Outstanding is the current unpaid invoice balance.{" "}
+          Collected is invoice payments marked paid in this period. Deposits are
+          separate (not invoice payments). Period outstanding is open invoices
+          first issued in this range; all unpaid is the current AR snapshot.{" "}
           <Link href="/app/money">Open Money desk</Link>
         </p>
       </section>
@@ -487,9 +490,10 @@ export default function FinancePage() {
       {error ? <p className="form-error">{error}</p> : null}
       {report?.truncated ? (
         <p className="alert-line">
-          Totals include all {report.totals.paymentCount} payments. Breakdowns
-          use the first {report.breakdownPaymentCount ?? 0} payments in the
-          period — narrow the range for a full split.
+          Totals and payment-method split include all{" "}
+          {report.totals.paymentCount} payments. Day / practitioner / service
+          splits use the first {report.breakdownPaymentCount ?? 0} payments —
+          narrow the range for a full split.
         </p>
       ) : null}
 
@@ -508,7 +512,22 @@ export default function FinancePage() {
           </p>
         </div>
         <div className="panel finance-total-card">
-          <p className="muted">Outstanding (all unpaid)</p>
+          <p className="muted">Outstanding in period</p>
+          <p className="finance-total-value">
+            {showLoading
+              ? "…"
+              : formatGbp(totals?.periodOutstandingCents ?? 0)}
+          </p>
+          <p className="muted">
+            {showLoading
+              ? "…"
+              : `${totals?.periodUnpaidInvoiceCount ?? 0} open invoice${
+                  (totals?.periodUnpaidInvoiceCount ?? 0) === 1 ? "" : "s"
+                } issued in range`}
+          </p>
+        </div>
+        <div className="panel finance-total-card">
+          <p className="muted">All unpaid (snapshot)</p>
           <p className="finance-total-value">
             {showLoading ? "…" : formatGbp(totals?.outstandingCents ?? 0)}
           </p>
