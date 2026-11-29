@@ -474,22 +474,6 @@ export function PublicBookingFlow({ slug, embed = false }: Props) {
                   Continue to intake
                 </button>
               </div>
-              {clinic.booking?.depositMode &&
-              clinic.booking.depositMode !== "OFF" ? (
-                <p className="muted book-fineprint">
-                  A deposit of £
-                  {(
-                    (clinic.appointmentTypes.find((t) => t.id === serviceId)
-                      ?.effectiveDepositCents ??
-                      clinic.booking.depositDefaultCents) / 100
-                  ).toFixed(2)}{" "}
-                  is required
-                  {clinic.booking.depositMode === "NEW_PATIENTS"
-                    ? " for new patients"
-                    : ""}
-                  .
-                </p>
-              ) : null}
               {policyText ? (
                 <p className="muted book-fineprint">{policyText}</p>
               ) : null}

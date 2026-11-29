@@ -193,19 +193,16 @@ export function BookingConfirmed({ slug, details = {}, embed = false }: Props) {
             ) : null}
           </p>
 
-          {details.depositStatus &&
-          details.depositStatus !== "unavailable" &&
-          details.depositStatus !== "none" ? (
+          {details.depositStatus === "paid" && details.depositCents != null ? (
             <p className="alert-line">
-              {details.depositStatus === "paid" && details.depositCents != null
-                ? `Deposit of £${(details.depositCents / 100).toFixed(2)} received — booking confirmed.`
-                : details.depositStatus === "bank_transfer" &&
-                    details.depositCents != null
-                  ? `Pay a £${(details.depositCents / 100).toFixed(2)} deposit by bank transfer to hold this slot.`
-                  : details.depositCents != null &&
-                      details.depositStatus !== "already_paid"
-                    ? `A deposit of £${(details.depositCents / 100).toFixed(2)} is required to hold this slot.`
-                    : null}
+              Deposit of £{(details.depositCents / 100).toFixed(2)} received —
+              booking confirmed.
+            </p>
+          ) : details.depositStatus === "bank_transfer" &&
+            details.depositCents != null ? (
+            <p className="alert-line">
+              Pay a £{(details.depositCents / 100).toFixed(2)} deposit by bank
+              transfer to hold this slot.
             </p>
           ) : null}
 
