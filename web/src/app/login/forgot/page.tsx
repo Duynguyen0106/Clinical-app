@@ -6,7 +6,7 @@ import { BRAND } from "@/modules/config/brand";
 import { BrandLogo } from "@/components/BrandLogo";
 import {
   TurnstileField,
-  turnstileEnabledInBrowser,
+  useTurnstileConfig,
 } from "@/components/TurnstileField";
 import { api, ApiError } from "@/lib/api";
 
@@ -16,7 +16,10 @@ export default function ForgotPasswordPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
-  const captchaRequired = turnstileEnabledInBrowser();
+  const {
+    siteKey: captchaSiteKey,
+    required: captchaRequired,
+  } = useTurnstileConfig();
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -66,7 +69,7 @@ export default function ForgotPasswordPage() {
             required
           />
         </label>
-        <TurnstileField onToken={setCaptchaToken} />
+        <TurnstileField siteKey={captchaSiteKey} onToken={setCaptchaToken} />
         {error ? <p className="form-error">{error}</p> : null}
         {message ? <p className="alert-line">{message}</p> : null}
         <button

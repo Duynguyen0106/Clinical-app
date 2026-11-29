@@ -12,7 +12,7 @@ import {
 } from "@/components/AvailabilityPicker";
 import {
   TurnstileField,
-  turnstileEnabledInBrowser,
+  useTurnstileConfig,
 } from "@/components/TurnstileField";
 import { api, ApiError } from "@/lib/api";
 import { stashBookingHandoff } from "@/lib/booking-handoff";
@@ -80,7 +80,10 @@ export function PublicBookingFlow({ slug, embed = false }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
-  const captchaRequired = turnstileEnabledInBrowser();
+  const {
+    siteKey: captchaSiteKey,
+    required: captchaRequired,
+  } = useTurnstileConfig();
   const [policyText, setPolicyText] = useState<string | null>(null);
   /** Returning patient — identity fields locked from sealed token. */
   const [rebookLocked, setRebookLocked] = useState(false);
@@ -575,7 +578,10 @@ export function PublicBookingFlow({ slug, embed = false }: Props) {
                   </div>
                 ) : null}
               </div>
-              <TurnstileField onToken={setCaptchaToken} />
+              <TurnstileField
+                siteKey={captchaSiteKey}
+                onToken={setCaptchaToken}
+              />
               <button
                 type="button"
                 className="btn-primary"
