@@ -66,13 +66,14 @@ describe("canCollectOnlineDeposit", () => {
 
   it("blocks console deposits in production", () => {
     process.env.PAYMENT_PROVIDER = "console";
-    const prevEnv = process.env.NODE_ENV;
-    process.env.NODE_ENV = "production";
+    const env = process.env as Record<string, string | undefined>;
+    const prevEnv = env.NODE_ENV;
+    env.NODE_ENV = "production";
     try {
       assert.equal(canCollectOnlineDeposit(completeBanks), false);
     } finally {
-      if (prevEnv === undefined) delete process.env.NODE_ENV;
-      else process.env.NODE_ENV = prevEnv;
+      if (prevEnv === undefined) delete env.NODE_ENV;
+      else env.NODE_ENV = prevEnv;
     }
   });
 });
