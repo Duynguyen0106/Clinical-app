@@ -42,10 +42,13 @@ npx wrangler secret put S3_SECRET_KEY
 npx wrangler secret put S3_ENDPOINT
 npx wrangler secret put S3_REGION
 
-# Turnstile (public book / forgot-password). Site key is also needed at *build* time:
-#   export NEXT_PUBLIC_TURNSTILE_SITE_KEY=0x…
+# Turnstile (public book / forgot-password).
+# Store BOTH as Worker secrets. The browser loads the site key from
+# GET /api/v1/public/captcha at runtime (build-time NEXT_PUBLIC_ bake is optional).
 npx wrangler secret put TURNSTILE_SECRET_KEY
 npx wrangler secret put NEXT_PUBLIC_TURNSTILE_SITE_KEY
+# Optional: also export NEXT_PUBLIC_TURNSTILE_SITE_KEY=0x… during `npm run deploy`
+# so the key is inlined in the client bundle as a fallback.
 # Then delete the temporary bypass if present:
 #   npx wrangler secret delete ALLOW_PUBLIC_BOOK_WITHOUT_CAPTCHA
 

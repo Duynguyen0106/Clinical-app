@@ -11,8 +11,10 @@ export function turnstileSiteKey() {
 }
 
 /**
- * When TURNSTILE_SECRET_KEY is set, captchaToken is required and verified.
- * When unset (local/demo), captcha is skipped so smoke and pilots keep working.
+ * When TURNSTILE_SECRET_KEY is set *and* a site key is available, captchaToken
+ * is required and verified. If only the secret is set (common Workers
+ * misconfig — NEXT_PUBLIC_ site key never reached the browser build), skip
+ * rather than blocking every public book.
  */
 export async function assertTurnstileToken(
   captchaToken: string | undefined | null,
@@ -20,6 +22,14 @@ export async function assertTurnstileToken(
 ) {
   const secret = process.env.TURNSTILE_SECRET_KEY?.trim();
   if (!secret) return;
+
+  const siteKey = turnstileSiteKey();
+  if (!siteKey) {
+    console.warn(
+      "[treow] TURNSTILE_SECRET_KEY is set but NEXT_PUBLIC_TURNSTILE_SITE_KEY is missing — skipping captcha check",
+    );
+    return;
+  }
 
   const token = captchaToken?.trim();
   if (!token) {
