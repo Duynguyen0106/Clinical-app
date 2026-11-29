@@ -1165,6 +1165,11 @@ export async function getPublicClinicBySlug(slug: string) {
   });
   if (!clinic) throw notFound("Clinic not found");
 
+  const { canCollectOnlineDeposit } = await import("@/modules/billing/deposits");
+  // Hide deposit requirement from patients until payment details are ready.
+  const depositsCollectable = canCollectOnlineDeposit(clinic);
+  const publicDepositMode = depositsCollectable ? clinic.depositMode : "OFF";
+
   return {
     id: clinic.id,
     name: clinic.name,
@@ -1182,7 +1187,7 @@ export async function getPublicClinicBySlug(slug: string) {
       minNoticeHours: clinic.bookingMinNoticeHours,
       maxAdvanceDays: clinic.bookingMaxAdvanceDays,
       cancelMinNoticeHours: clinic.cancelMinNoticeHours,
-      depositMode: clinic.depositMode,
+      depositMode: publicDepositMode,
       depositDefaultCents: clinic.depositDefaultCents,
       policyText: clinic.bookingPolicyText,
     },
@@ -1200,8 +1205,9 @@ export async function getPublicClinicBySlug(slug: string) {
       colour: t.colour,
       onlineBookable: t.onlineBookable,
       active: t.active,
-      effectiveDepositCents:
-        t.depositCents ?? clinic.depositDefaultCents,
+      effectiveDepositCents: depositsCollectable
+        ? (t.depositCents ?? clinic.depositDefaultCents)
+        : 0,
     })),
     practitioners: clinic.memberships
       .map((m) => m.practitionerProfile)

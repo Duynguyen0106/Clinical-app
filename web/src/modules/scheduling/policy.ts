@@ -76,7 +76,7 @@ export async function resolveDepositRequirement(args: {
   patientId: string;
   isOnline: boolean;
 }) {
-  const [policy, type, priorCount] = await Promise.all([
+  const [policy, type, priorCount, clinicBanks] = await Promise.all([
     getClinicBookingPolicy(args.clinicId),
     prisma.appointmentType.findFirstOrThrow({
       where: { id: args.appointmentTypeId, clinicId: args.clinicId },
@@ -89,9 +89,23 @@ export async function resolveDepositRequirement(args: {
         status: { notIn: ["CANCELLED"] },
       },
     }),
+    prisma.clinic.findUniqueOrThrow({
+      where: { id: args.clinicId },
+      select: {
+        depositBankAccountName: true,
+        depositBankSortCode: true,
+        depositBankAccountNumber: true,
+      },
+    }),
   ]);
 
   if (!args.isOnline || policy.depositMode === DepositMode.OFF) {
+    return { required: false, cents: 0, policy };
+  }
+
+  // No deposit requirement until payment details can actually be shown/collected.
+  const { canCollectOnlineDeposit } = await import("@/modules/billing/deposits");
+  if (!canCollectOnlineDeposit(clinicBanks)) {
     return { required: false, cents: 0, policy };
   }
 

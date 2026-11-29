@@ -807,8 +807,9 @@ export default function SettingsPage() {
                 Bank transfer deposits (when the server has{" "}
                 <code>PAYMENT_PROVIDER=bank_transfer</code>): patients see these
                 details plus a unique reference. Reception marks the deposit paid
-                on the diary when funds arrive. Leave blank if you use Stripe
-                card Checkout instead.
+                on the diary when funds arrive. Online deposits are not required
+                until account name, sort code, and account number are all filled
+                in. Leave blank if you use Stripe card Checkout instead.
               </p>
               <label className="field">
                 <span>Deposit bank account name</span>

@@ -20,6 +20,43 @@ export function getPaymentProvider() {
   return (process.env.PAYMENT_PROVIDER ?? "console").toLowerCase();
 }
 
+type BankDepositFields = {
+  depositBankAccountName?: string | null;
+  depositBankSortCode?: string | null;
+  depositBankAccountNumber?: string | null;
+};
+
+/** UK bank details complete enough to show patients for bank_transfer deposits. */
+export function hasCompleteBankDepositDetails(clinic: BankDepositFields) {
+  const accountName = clinic.depositBankAccountName?.trim() || "";
+  const sortDigits = (clinic.depositBankSortCode ?? "").replace(/\D/g, "");
+  const accountNumber = (clinic.depositBankAccountNumber ?? "")
+    .replace(/\D/g, "")
+    .slice(0, 8);
+  return (
+    accountName.length > 0 &&
+    sortDigits.length === 6 &&
+    accountNumber.length >= 6
+  );
+}
+
+/**
+ * Whether online deposits can actually be collected right now.
+ * Incomplete bank details (or missing Stripe) must not force a deposit
+ * requirement on patients.
+ */
+export function canCollectOnlineDeposit(clinic?: BankDepositFields | null) {
+  const provider = getPaymentProvider();
+  if (provider === "stripe") {
+    return Boolean(process.env.STRIPE_SECRET_KEY?.trim());
+  }
+  if (provider === "bank_transfer") {
+    return Boolean(clinic && hasCompleteBankDepositDetails(clinic));
+  }
+  // console provider is pilot-only
+  return process.env.NODE_ENV !== "production";
+}
+
 /** Short reference patients put on their bank transfer. */
 export function depositPaymentReference(appointmentId: string) {
   return `DEP-${appointmentId.replace(/[^a-zA-Z0-9]/g, "").slice(-8).toUpperCase()}`;
@@ -105,16 +142,20 @@ export async function getDepositPaymentInfo(opts: { token: string }) {
   const pounds = (apt.depositCents / 100).toFixed(2);
 
   if (provider === "bank_transfer") {
+    if (!hasCompleteBankDepositDetails(apt.clinic)) {
+      // Do not require deposit info from patients when the clinic has not
+      // finished bank details — booking stays without a payable deposit.
+      return {
+        status: "unavailable" as const,
+        depositCents: apt.depositCents,
+        provider: "bank_transfer" as const,
+      };
+    }
     const accountName = apt.clinic.depositBankAccountName?.trim() || "";
     const sortRaw = apt.clinic.depositBankSortCode?.trim() || "";
     const accountNumber = (apt.clinic.depositBankAccountNumber ?? "")
       .replace(/\D/g, "")
       .slice(0, 8);
-    if (!accountName || sortRaw.replace(/\D/g, "").length !== 6 || accountNumber.length < 6) {
-      throw badRequest(
-        "Bank transfer deposits are enabled but clinic bank details are incomplete. Please contact the clinic.",
-      );
-    }
     return {
       status: "bank_transfer" as const,
       depositCents: apt.depositCents,
@@ -172,16 +213,19 @@ export async function createDepositCheckout(opts: {
   void token;
 
   if (provider === "bank_transfer") {
+    if (!hasCompleteBankDepositDetails(apt.clinic)) {
+      return {
+        status: "unavailable" as const,
+        depositCents: apt.depositCents,
+        checkoutUrl: null as string | null,
+        provider: "bank_transfer" as const,
+      };
+    }
     const accountName = apt.clinic.depositBankAccountName?.trim() || "";
     const sortRaw = apt.clinic.depositBankSortCode?.trim() || "";
     const accountNumber = (apt.clinic.depositBankAccountNumber ?? "")
       .replace(/\D/g, "")
       .slice(0, 8);
-    if (!accountName || sortRaw.replace(/\D/g, "").length !== 6 || accountNumber.length < 6) {
-      throw badRequest(
-        "Bank transfer deposits are enabled but clinic bank details are incomplete. Owner: Settings → Booking → deposit bank details.",
-      );
-    }
     const bankTransfer: BankTransferInstructions = {
       accountName,
       sortCode: formatSortCode(sortRaw),
