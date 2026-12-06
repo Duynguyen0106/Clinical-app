@@ -141,7 +141,7 @@ Roles (enforced on routes): **OWNER** / **PRACTITIONER** for clinical **read and
 
 | GET | `/public/clinics/:slug` | Clinic booking catalog |
 | GET | `/public/clinics/:slug/slots?appointmentTypeId=&practitionerId=` | Next available slots |
-| POST | `/public/clinics/:slug` | Book online |
+| POST | `/public/clinics/:slug` | Book online (optional `clientBookingKey` UUID — retries return the same appointment) |
 
 **Website pages:** `/book/:slug` (full) · `/embed/:slug` (iframe for clinic sites). See `docs/WEBSITE_INTEGRATION.md`.
 
