@@ -143,11 +143,18 @@ export async function sendBookingConfirmation(
 ) {
   const apt = await loadNotifyAppointment(appointmentId);
   if (!apt) return null;
-  // Idempotent replay after a client retry — do not email again.
-  if (apt.confirmationSentAt) {
+
+  // Claim send-once before emailing so a client retry cannot double-send.
+  const claimed = await prisma.appointment.updateMany({
+    where: { id: appointmentId, confirmationSentAt: null },
+    data: { confirmationSentAt: new Date() },
+  });
+  if (claimed.count === 0) {
+    // Already claimed/sent — do not assert delivery; UI should say "check inbox".
+    const hasEmail = Boolean(apt.patient.email?.trim());
     return {
-      emailSent: true,
-      emailDelivered: true,
+      emailSent: hasEmail,
+      emailDelivered: false,
       emailProvider: null as "resend" | "console" | null,
       smsSent: false,
       clinicEmailSent: false,
@@ -156,6 +163,7 @@ export async function sendBookingConfirmation(
       replayed: true as const,
     };
   }
+
   const source = opts.source ?? "online";
 
   const when = formatWhen(apt.startsAt, apt.clinic.timezone);
@@ -296,12 +304,7 @@ export async function sendBookingConfirmation(
     }
   }
 
-  if (emailDelivered || smsSent) {
-    await prisma.appointment.update({
-      where: { id: apt.id },
-      data: { confirmationSentAt: new Date() },
-    });
-  }
+  // confirmationSentAt was claimed above before send (send-once).
 
   // Fallback: if confirmation had no email / no intake CTA, try standalone consent mail.
   if (!intakeEmailSent) {

@@ -62,6 +62,9 @@ export const POST = withPublic(async (req, params) => {
     },
     deposit,
     policyText: result.policyText,
+    replayed: Boolean(
+      "replayed" in result ? result.replayed : false,
+    ),
     confirmation: result.confirmation
       ? {
           emailSent: result.confirmation.emailSent,
