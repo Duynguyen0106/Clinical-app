@@ -247,16 +247,16 @@ export function PublicBookingFlow({ slug, embed = false }: Props) {
   });
 
   function bookingAttemptKey() {
-    const storageKey = `treow.bookKey:${slug}:${serviceId}:${practitionerId}:${slot}:${email.trim().toLowerCase()}`;
+    // Key by slot only (not email) so a typo fix still retries the same attempt.
+    const storageKey = `treow.bookKey:${slug}:${serviceId}:${practitionerId}:${slot}`;
     try {
       const existing = sessionStorage.getItem(storageKey)?.trim();
       if (existing && /^[0-9a-f-]{36}$/i.test(existing)) return existing;
       const next =
         typeof crypto !== "undefined" && "randomUUID" in crypto
           ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-      // Only persist real UUIDs the server accepts.
-      if (/^[0-9a-f-]{36}$/i.test(next)) {
+          : undefined;
+      if (next) {
         sessionStorage.setItem(storageKey, next);
         return next;
       }
@@ -332,7 +332,7 @@ export function PublicBookingFlow({ slug, embed = false }: Props) {
       });
       // Success — drop the attempt key so a later rebook of another slot is fresh.
       try {
-        const storageKey = `treow.bookKey:${slug}:${serviceId}:${practitionerId}:${slot}:${email.trim().toLowerCase()}`;
+        const storageKey = `treow.bookKey:${slug}:${serviceId}:${practitionerId}:${slot}`;
         sessionStorage.removeItem(storageKey);
       } catch {
         /* ignore */

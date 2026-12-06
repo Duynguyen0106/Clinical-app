@@ -1687,56 +1687,12 @@ export async function publicBook(slug: string, input: z.infer<typeof publicBookS
     );
     createdId = created.id;
   } catch (err) {
-    if (isMissingBookingKeyColumn(err) && bookingKeyColumnReady) {
-      bookingKeyColumnReady = false;
-      const created = await withScheduleLocks(
-        prisma,
-        {
-          practitionerId: input.practitionerId,
-          roomId: freeRoom?.id ?? null,
-          clinicId: clinic.id,
-        },
-        async (tx) => {
-          await assertNoConflict(
-            {
-              clinicId: clinic.id,
-              practitionerId: input.practitionerId,
-              roomId: freeRoom?.id ?? null,
-              startsAt,
-              endsAt,
-              bufferBefore: type.bufferBefore,
-              bufferAfter: type.bufferAfter,
-            },
-            tx as typeof prisma,
-          );
-          return tx.appointment.create({
-            data: {
-              clinicId: clinic.id,
-              patientId: patient.id,
-              practitionerId: input.practitionerId,
-              appointmentTypeId: type.id,
-              roomId: freeRoom?.id ?? null,
-              startsAt,
-              endsAt,
-              status: AppointmentStatus.BOOKED,
-              notes: intakeNote || null,
-              depositCents: deposit.required ? deposit.cents : 0,
-              depositStatus: deposit.required
-                ? DepositStatus.REQUIRED
-                : DepositStatus.NONE,
-              ...(promoPercentOff ? { promoPercentOff } : {}),
-            },
-          });
-        },
-      );
-      createdId = created.id;
-    } else if (!isUniqueViolation(err)) {
-      throw err;
-    } else {
-    // Concurrent create hit live-slot or clientBookingKey unique index.
-    const recovered =
-      (input.clientBookingKey
-        ? await prisma.appointment.findFirst({
+    const recoverFromUnique = async (cause: unknown) => {
+      // Prefer practitioner+startsAt recovery when the key column is absent.
+      let recovered: { id: string; patientId?: string } | null = null;
+      if (bookingKeyColumnReady && input.clientBookingKey) {
+        try {
+          recovered = await prisma.appointment.findFirst({
             where: {
               clinicId: clinic.id,
               clientBookingKey: input.clientBookingKey,
@@ -1748,30 +1704,95 @@ export async function publicBook(slug: string, input: z.infer<typeof publicBookS
               },
             },
             select: { id: true },
-          })
-        : null) ??
-      (await prisma.appointment.findFirst({
-        where: {
-          clinicId: clinic.id,
-          practitionerId: input.practitionerId,
-          startsAt,
-          status: {
-            notIn: [AppointmentStatus.CANCELLED, AppointmentStatus.NO_SHOW],
+          });
+        } catch (lookupErr) {
+          if (!isMissingBookingKeyColumn(lookupErr)) throw lookupErr;
+          bookingKeyColumnReady = false;
+        }
+      }
+      if (!recovered) {
+        recovered = await prisma.appointment.findFirst({
+          where: {
+            clinicId: clinic.id,
+            practitionerId: input.practitionerId,
+            startsAt,
+            status: {
+              notIn: [
+                AppointmentStatus.CANCELLED,
+                AppointmentStatus.NO_SHOW,
+              ],
+            },
           },
-        },
-        select: { id: true, patientId: true },
-      }));
-    if (!recovered) throw err;
-    // Different patient won the exact slot — surface as conflict.
-    if ("patientId" in recovered && recovered.patientId !== patient.id) {
-      throw conflict("That time was just taken — please pick another slot");
-    }
-    return finalizePublicBooking({
-      appointmentId: recovered.id,
-      clinicId: clinic.id,
-      policyText: policy.bookingPolicyText,
-      replay: true,
-    });
+          select: { id: true, patientId: true },
+        });
+      }
+      if (!recovered) throw cause;
+      if (
+        recovered.patientId != null &&
+        recovered.patientId !== patient.id
+      ) {
+        throw conflict("That time was just taken — please pick another slot");
+      }
+      return finalizePublicBooking({
+        appointmentId: recovered.id,
+        clinicId: clinic.id,
+        policyText: policy.bookingPolicyText,
+        replay: true,
+      });
+    };
+
+    if (isMissingBookingKeyColumn(err) && bookingKeyColumnReady) {
+      bookingKeyColumnReady = false;
+      try {
+        const created = await withScheduleLocks(
+          prisma,
+          {
+            practitionerId: input.practitionerId,
+            roomId: freeRoom?.id ?? null,
+            clinicId: clinic.id,
+          },
+          async (tx) => {
+            await assertNoConflict(
+              {
+                clinicId: clinic.id,
+                practitionerId: input.practitionerId,
+                roomId: freeRoom?.id ?? null,
+                startsAt,
+                endsAt,
+                bufferBefore: type.bufferBefore,
+                bufferAfter: type.bufferAfter,
+              },
+              tx as typeof prisma,
+            );
+            return tx.appointment.create({
+              data: {
+                clinicId: clinic.id,
+                patientId: patient.id,
+                practitionerId: input.practitionerId,
+                appointmentTypeId: type.id,
+                roomId: freeRoom?.id ?? null,
+                startsAt,
+                endsAt,
+                status: AppointmentStatus.BOOKED,
+                notes: intakeNote || null,
+                depositCents: deposit.required ? deposit.cents : 0,
+                depositStatus: deposit.required
+                  ? DepositStatus.REQUIRED
+                  : DepositStatus.NONE,
+                ...(promoPercentOff ? { promoPercentOff } : {}),
+              },
+            });
+          },
+        );
+        createdId = created.id;
+      } catch (retryErr) {
+        if (!isUniqueViolation(retryErr)) throw retryErr;
+        return recoverFromUnique(retryErr);
+      }
+    } else if (isUniqueViolation(err)) {
+      return recoverFromUnique(err);
+    } else {
+      throw err;
     }
   }
 
