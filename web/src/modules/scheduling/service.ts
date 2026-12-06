@@ -1268,6 +1268,12 @@ function isUniqueViolation(err: unknown) {
   );
 }
 
+/** True when Neon has not yet received the booking-idempotency migration. */
+function isMissingBookingKeyColumn(err: unknown) {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /clientBookingKey/i.test(msg) && /does not exist|column/i.test(msg);
+}
+
 type PublicBookDeposit = {
   status: string;
   depositCents: number;
@@ -1407,24 +1413,34 @@ export async function publicBook(slug: string, input: z.infer<typeof publicBookS
   const policy = await getClinicBookingPolicy(clinic.id);
 
   // Replay by client idempotency key (timeout / overloaded retry).
+  // Soft-skip when the Neon migration has not been applied yet.
+  let bookingKeyColumnReady = true;
   if (input.clientBookingKey) {
-    const byKey = await prisma.appointment.findFirst({
-      where: {
-        clinicId: clinic.id,
-        clientBookingKey: input.clientBookingKey,
-        status: {
-          notIn: [AppointmentStatus.CANCELLED, AppointmentStatus.NO_SHOW],
+    try {
+      const byKey = await prisma.appointment.findFirst({
+        where: {
+          clinicId: clinic.id,
+          clientBookingKey: input.clientBookingKey,
+          status: {
+            notIn: [AppointmentStatus.CANCELLED, AppointmentStatus.NO_SHOW],
+          },
         },
-      },
-      select: { id: true },
-    });
-    if (byKey) {
-      return finalizePublicBooking({
-        appointmentId: byKey.id,
-        clinicId: clinic.id,
-        policyText: policy.bookingPolicyText,
-        replay: true,
+        select: { id: true },
       });
+      if (byKey) {
+        return finalizePublicBooking({
+          appointmentId: byKey.id,
+          clinicId: clinic.id,
+          policyText: policy.bookingPolicyText,
+          replay: true,
+        });
+      }
+    } catch (err) {
+      if (!isMissingBookingKeyColumn(err)) throw err;
+      bookingKeyColumnReady = false;
+      console.warn(
+        "[treow] Appointment.clientBookingKey missing — apply migration 20261206_booking_idempotency",
+      );
     }
   }
 
@@ -1529,27 +1545,52 @@ export async function publicBook(slug: string, input: z.infer<typeof publicBookS
   );
 
   // Soft dedupe: same patient + practitioner + start (retry without key).
-  const naturalDup = await prisma.appointment.findFirst({
-    where: {
-      clinicId: clinic.id,
-      patientId: patient.id,
-      practitionerId: input.practitionerId,
-      startsAt,
-      status: {
-        notIn: [AppointmentStatus.CANCELLED, AppointmentStatus.NO_SHOW],
+  let naturalDup: { id: string; clientBookingKey?: string | null } | null =
+    null;
+  try {
+    naturalDup = await prisma.appointment.findFirst({
+      where: {
+        clinicId: clinic.id,
+        patientId: patient.id,
+        practitionerId: input.practitionerId,
+        startsAt,
+        status: {
+          notIn: [AppointmentStatus.CANCELLED, AppointmentStatus.NO_SHOW],
+        },
       },
-    },
-    select: { id: true, clientBookingKey: true },
-  });
+      select: bookingKeyColumnReady
+        ? { id: true, clientBookingKey: true }
+        : { id: true },
+    });
+  } catch (err) {
+    if (!isMissingBookingKeyColumn(err)) throw err;
+    bookingKeyColumnReady = false;
+    naturalDup = await prisma.appointment.findFirst({
+      where: {
+        clinicId: clinic.id,
+        patientId: patient.id,
+        practitionerId: input.practitionerId,
+        startsAt,
+        status: {
+          notIn: [AppointmentStatus.CANCELLED, AppointmentStatus.NO_SHOW],
+        },
+      },
+      select: { id: true },
+    });
+  }
   if (naturalDup) {
-    if (input.clientBookingKey && !naturalDup.clientBookingKey) {
+    if (
+      bookingKeyColumnReady &&
+      input.clientBookingKey &&
+      !naturalDup.clientBookingKey
+    ) {
       try {
         await prisma.appointment.update({
           where: { id: naturalDup.id },
           data: { clientBookingKey: input.clientBookingKey },
         });
       } catch {
-        /* unique race — ignore */
+        /* unique race or missing column — ignore */
       }
     }
     return finalizePublicBooking({
@@ -1632,7 +1673,7 @@ export async function publicBook(slug: string, input: z.infer<typeof publicBookS
             endsAt,
             status: AppointmentStatus.BOOKED,
             notes: intakeNote || null,
-            ...(input.clientBookingKey
+            ...(bookingKeyColumnReady && input.clientBookingKey
               ? { clientBookingKey: input.clientBookingKey }
               : {}),
             depositCents: deposit.required ? deposit.cents : 0,
@@ -1646,7 +1687,52 @@ export async function publicBook(slug: string, input: z.infer<typeof publicBookS
     );
     createdId = created.id;
   } catch (err) {
-    if (!isUniqueViolation(err)) throw err;
+    if (isMissingBookingKeyColumn(err) && bookingKeyColumnReady) {
+      bookingKeyColumnReady = false;
+      const created = await withScheduleLocks(
+        prisma,
+        {
+          practitionerId: input.practitionerId,
+          roomId: freeRoom?.id ?? null,
+          clinicId: clinic.id,
+        },
+        async (tx) => {
+          await assertNoConflict(
+            {
+              clinicId: clinic.id,
+              practitionerId: input.practitionerId,
+              roomId: freeRoom?.id ?? null,
+              startsAt,
+              endsAt,
+              bufferBefore: type.bufferBefore,
+              bufferAfter: type.bufferAfter,
+            },
+            tx as typeof prisma,
+          );
+          return tx.appointment.create({
+            data: {
+              clinicId: clinic.id,
+              patientId: patient.id,
+              practitionerId: input.practitionerId,
+              appointmentTypeId: type.id,
+              roomId: freeRoom?.id ?? null,
+              startsAt,
+              endsAt,
+              status: AppointmentStatus.BOOKED,
+              notes: intakeNote || null,
+              depositCents: deposit.required ? deposit.cents : 0,
+              depositStatus: deposit.required
+                ? DepositStatus.REQUIRED
+                : DepositStatus.NONE,
+              ...(promoPercentOff ? { promoPercentOff } : {}),
+            },
+          });
+        },
+      );
+      createdId = created.id;
+    } else if (!isUniqueViolation(err)) {
+      throw err;
+    } else {
     // Concurrent create hit live-slot or clientBookingKey unique index.
     const recovered =
       (input.clientBookingKey
@@ -1686,6 +1772,7 @@ export async function publicBook(slug: string, input: z.infer<typeof publicBookS
       policyText: policy.bookingPolicyText,
       replay: true,
     });
+    }
   }
 
   return finalizePublicBooking({
