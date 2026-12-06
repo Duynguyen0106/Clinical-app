@@ -553,6 +553,8 @@ model Appointment {
   status            AppointmentStatus @default(BOOKED)
   recurrenceGroupId String?
   notes             String?
+  /// Client-generated UUID for public-book idempotency (retry after timeout).
+  clientBookingKey  String?           @unique
   depositCents      Int               @default(0)
   depositStatus     DepositStatus     @default(NONE)
   depositPaidAt     DateTime?

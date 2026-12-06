@@ -143,6 +143,19 @@ export async function sendBookingConfirmation(
 ) {
   const apt = await loadNotifyAppointment(appointmentId);
   if (!apt) return null;
+  // Idempotent replay after a client retry — do not email again.
+  if (apt.confirmationSentAt) {
+    return {
+      emailSent: true,
+      emailDelivered: true,
+      emailProvider: null as "resend" | "console" | null,
+      smsSent: false,
+      clinicEmailSent: false,
+      practitionerEmailSent: false,
+      intakeEmailSent: false,
+      replayed: true as const,
+    };
+  }
   const source = opts.source ?? "online";
 
   const when = formatWhen(apt.startsAt, apt.clinic.timezone);

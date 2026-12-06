@@ -246,6 +246,28 @@ export function PublicBookingFlow({ slug, embed = false }: Props) {
     return p.appointmentTypeIds.includes(serviceId);
   });
 
+  function bookingAttemptKey() {
+    const storageKey = `treow.bookKey:${slug}:${serviceId}:${practitionerId}:${slot}:${email.trim().toLowerCase()}`;
+    try {
+      const existing = sessionStorage.getItem(storageKey)?.trim();
+      if (existing && /^[0-9a-f-]{36}$/i.test(existing)) return existing;
+      const next =
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      // Only persist real UUIDs the server accepts.
+      if (/^[0-9a-f-]{36}$/i.test(next)) {
+        sessionStorage.setItem(storageKey, next);
+        return next;
+      }
+    } catch {
+      /* private mode */
+    }
+    return typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : undefined;
+  }
+
   async function confirm() {
     if (!clinic || !privacy) return;
     if (!captchaLoaded) {
@@ -262,6 +284,7 @@ export function PublicBookingFlow({ slug, embed = false }: Props) {
     }
     const [firstName, ...rest] = name.trim().split(/\s+/);
     const lastName = rest.join(" ") || "Patient";
+    const clientBookingKey = bookingAttemptKey();
     setBusy(true);
     setError(null);
     try {
@@ -288,6 +311,7 @@ export function PublicBookingFlow({ slug, embed = false }: Props) {
           emailProvider: "resend" | "console" | null;
           smsSent: boolean;
         } | null;
+        replayed?: boolean;
       }>(`/public/clinics/${slug}`, {
         method: "POST",
         auth: false,
@@ -297,6 +321,7 @@ export function PublicBookingFlow({ slug, embed = false }: Props) {
           startsAt: slot,
           patient: { firstName, lastName, email, phone },
           ...(rebookToken ? { rebookToken } : {}),
+          ...(clientBookingKey ? { clientBookingKey } : {}),
           intake: {
             reasonForVisit: reason || undefined,
             privacyConsent: true,
@@ -305,6 +330,13 @@ export function PublicBookingFlow({ slug, embed = false }: Props) {
           captchaToken: captchaToken || undefined,
         }),
       });
+      // Success — drop the attempt key so a later rebook of another slot is fresh.
+      try {
+        const storageKey = `treow.bookKey:${slug}:${serviceId}:${practitionerId}:${slot}:${email.trim().toLowerCase()}`;
+        sessionStorage.removeItem(storageKey);
+      } catch {
+        /* ignore */
+      }
       if (booked.policyText) setPolicyText(booked.policyText);
       if (booked.deposit?.checkoutUrl) {
         window.location.href = booked.deposit.checkoutUrl;
@@ -338,7 +370,15 @@ export function PublicBookingFlow({ slug, embed = false }: Props) {
 
       router.push(`/book/${slug}/confirmed?${qs.toString()}`);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Booking failed");
+      const msg = e instanceof ApiError ? e.message : "Booking failed";
+      const maybeCreated =
+        e instanceof ApiError &&
+        (e.status >= 500 || /overloaded|temporarily unavailable/i.test(msg));
+      setError(
+        maybeCreated
+          ? `${msg} If you already got a confirmation email, do not book again — check your inbox or wait a moment and retry once (we will not create a second appointment).`
+          : msg,
+      );
     } finally {
       setBusy(false);
     }

@@ -1243,6 +1243,12 @@ export const publicBookSchema = z.object({
   }),
   /** Signed returning-patient token — forces existing patientId (no create). */
   rebookToken: z.string().min(8).max(500).optional(),
+  /**
+   * Client UUID for this booking attempt. Retries after timeout / 5xx must
+   * reuse the same key so we return the existing appointment instead of
+   * inserting a duplicate.
+   */
+  clientBookingKey: z.string().uuid().optional(),
   intake: z
     .object({
       reasonForVisit: z.string().max(1000).optional(),
@@ -1253,9 +1259,174 @@ export const publicBookSchema = z.object({
   captchaToken: z.string().min(1).optional(),
 });
 
+function isUniqueViolation(err: unknown) {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    (err as { code?: string }).code === "P2002"
+  );
+}
+
+type PublicBookDeposit = {
+  status: string;
+  depositCents: number;
+  checkoutUrl: string | null;
+  provider?: string;
+  bankTransfer?: {
+    accountName: string;
+    sortCode: string;
+    accountNumber: string;
+    amountPounds: string;
+    reference: string;
+    currency: "GBP";
+  };
+  manageToken?: string;
+} | null;
+
+async function finalizePublicBooking(opts: {
+  appointmentId: string;
+  clinicId: string;
+  policyText: string | null;
+  /** When true, skip "created" audit (replay of an existing row). */
+  replay?: boolean;
+  practitionerId?: string;
+}) {
+  if (!opts.replay) {
+    const { recordScheduleAudit } = await import("./audit");
+    await recordScheduleAudit({
+      clinicId: opts.clinicId,
+      appointmentId: opts.appointmentId,
+      actorId: null,
+      action: "created",
+      meta: {
+        source: "public_book",
+        practitionerId: opts.practitionerId,
+      },
+    });
+  }
+
+  let confirmation: Awaited<
+    ReturnType<
+      typeof import("@/modules/notifications/appointments").sendBookingConfirmation
+    >
+  > = null;
+  try {
+    const { sendBookingConfirmation } = await import(
+      "@/modules/notifications/appointments"
+    );
+    confirmation = await sendBookingConfirmation(opts.appointmentId);
+  } catch (err) {
+    console.error("Booking confirmation email failed", err);
+  }
+
+  let depositCheckout: PublicBookDeposit = null;
+  const live = await prisma.appointment.findUnique({
+    where: { id: opts.appointmentId },
+    select: {
+      depositStatus: true,
+      depositCents: true,
+    },
+  });
+  if (
+    live &&
+    live.depositStatus === DepositStatus.REQUIRED &&
+    live.depositCents > 0
+  ) {
+    try {
+      const { createDepositCheckout } = await import(
+        "@/modules/billing/deposits"
+      );
+      depositCheckout = await createDepositCheckout({
+        appointmentId: opts.appointmentId,
+      });
+      if (depositCheckout?.status === "unavailable") {
+        await prisma.appointment.update({
+          where: { id: opts.appointmentId },
+          data: {
+            depositStatus: DepositStatus.NONE,
+            depositCents: 0,
+            depositPaidAt: null,
+          },
+        });
+        depositCheckout = {
+          status: "none",
+          depositCents: 0,
+          checkoutUrl: null,
+        };
+      }
+    } catch (err) {
+      console.error("Deposit checkout failed", err);
+      try {
+        await prisma.appointment.update({
+          where: { id: opts.appointmentId },
+          data: {
+            depositStatus: DepositStatus.NONE,
+            depositCents: 0,
+            depositPaidAt: null,
+          },
+        });
+      } catch (clearErr) {
+        console.error("Failed to clear unavailable deposit", clearErr);
+      }
+      depositCheckout = null;
+    }
+  } else if (live?.depositStatus === DepositStatus.PAID) {
+    depositCheckout = {
+      status: "paid",
+      depositCents: live.depositCents,
+      checkoutUrl: null,
+    };
+  }
+
+  const fresh = await prisma.appointment.findUniqueOrThrow({
+    where: { id: opts.appointmentId },
+    include: {
+      patient: true,
+      practitioner: true,
+      appointmentType: true,
+      room: true,
+      clinic: true,
+    },
+  });
+
+  return {
+    appointment: fresh,
+    deposit: depositCheckout,
+    policyText: opts.policyText,
+    confirmation,
+    replayed: Boolean(opts.replay),
+  };
+}
+
 export async function publicBook(slug: string, input: z.infer<typeof publicBookSchema>) {
   const clinic = await prisma.clinic.findUnique({ where: { slug } });
   if (!clinic) throw notFound("Clinic not found");
+
+  const { getClinicBookingPolicy } = await import("./policy");
+  const policy = await getClinicBookingPolicy(clinic.id);
+
+  // Replay by client idempotency key (timeout / overloaded retry).
+  if (input.clientBookingKey) {
+    const byKey = await prisma.appointment.findFirst({
+      where: {
+        clinicId: clinic.id,
+        clientBookingKey: input.clientBookingKey,
+        status: {
+          notIn: [AppointmentStatus.CANCELLED, AppointmentStatus.NO_SHOW],
+        },
+      },
+      select: { id: true },
+    });
+    if (byKey) {
+      return finalizePublicBooking({
+        appointmentId: byKey.id,
+        clinicId: clinic.id,
+        policyText: policy.bookingPolicyText,
+        replay: true,
+      });
+    }
+  }
 
   // Booking mutations use withScheduleLocks / withClinicTransaction.
   // On Workers those skip interactive Neon txs (Cloudflare 1101/1102 →
@@ -1357,11 +1528,40 @@ export async function publicBook(slug: string, input: z.infer<typeof publicBookS
     startsAt.getTime() + type.durationMinutes * 60_000,
   );
 
+  // Soft dedupe: same patient + practitioner + start (retry without key).
+  const naturalDup = await prisma.appointment.findFirst({
+    where: {
+      clinicId: clinic.id,
+      patientId: patient.id,
+      practitionerId: input.practitionerId,
+      startsAt,
+      status: {
+        notIn: [AppointmentStatus.CANCELLED, AppointmentStatus.NO_SHOW],
+      },
+    },
+    select: { id: true, clientBookingKey: true },
+  });
+  if (naturalDup) {
+    if (input.clientBookingKey && !naturalDup.clientBookingKey) {
+      try {
+        await prisma.appointment.update({
+          where: { id: naturalDup.id },
+          data: { clientBookingKey: input.clientBookingKey },
+        });
+      } catch {
+        /* unique race — ignore */
+      }
+    }
+    return finalizePublicBooking({
+      appointmentId: naturalDup.id,
+      clinicId: clinic.id,
+      policyText: policy.bookingPolicyText,
+      replay: true,
+    });
+  }
+
   const { assertSlotWithinBookingWindow } = await import("./policy");
   const { resolveDepositRequirement } = await import("./policy");
-  const policy = await (
-    await import("./policy")
-  ).getClinicBookingPolicy(clinic.id);
   assertSlotWithinBookingWindow(policy, startsAt);
 
   // Validate the chosen instant only — do not regenerate the whole slot window.
@@ -1398,149 +1598,103 @@ export async function publicBook(slug: string, input: z.infer<typeof publicBookS
     : { required: false, cents: 0, policy };
 
   // Keep the lock body tiny: conflict check + insert only (no relation include).
-  // Heavy includes / email / deposit checkout run after the lock returns.
-  const created = await withScheduleLocks(
-    prisma,
-    {
-      practitionerId: input.practitionerId,
-      roomId: freeRoom?.id ?? null,
-      clinicId: clinic.id,
-    },
-    async (tx) => {
-      await assertNoConflict(
-        {
-          clinicId: clinic.id,
-          practitionerId: input.practitionerId,
-          roomId: freeRoom?.id ?? null,
-          startsAt,
-          endsAt,
-          bufferBefore: type.bufferBefore,
-          bufferAfter: type.bufferAfter,
-        },
-        tx as typeof prisma,
-      );
-
-      return tx.appointment.create({
-        data: {
-          clinicId: clinic.id,
-          patientId: patient.id,
-          practitionerId: input.practitionerId,
-          appointmentTypeId: type.id,
-          roomId: freeRoom?.id ?? null,
-          startsAt,
-          endsAt,
-          status: AppointmentStatus.BOOKED,
-          notes: intakeNote || null,
-          depositCents: deposit.required ? deposit.cents : 0,
-          depositStatus: deposit.required
-            ? DepositStatus.REQUIRED
-            : DepositStatus.NONE,
-          ...(promoPercentOff ? { promoPercentOff } : {}),
-        },
-      });
-    },
-  );
-  const appointment = created;
-
-  const { recordScheduleAudit } = await import("./audit");
-  await recordScheduleAudit({
-    clinicId: clinic.id,
-    appointmentId: appointment.id,
-    actorId: null,
-    action: "created",
-    meta: { source: "public_book", practitionerId: input.practitionerId },
-  });
-
-  let confirmation: Awaited<
-    ReturnType<
-      typeof import("@/modules/notifications/appointments").sendBookingConfirmation
-    >
-  > = null;
+  let createdId: string;
   try {
-    const { sendBookingConfirmation } = await import(
-      "@/modules/notifications/appointments"
+    const created = await withScheduleLocks(
+      prisma,
+      {
+        practitionerId: input.practitionerId,
+        roomId: freeRoom?.id ?? null,
+        clinicId: clinic.id,
+      },
+      async (tx) => {
+        await assertNoConflict(
+          {
+            clinicId: clinic.id,
+            practitionerId: input.practitionerId,
+            roomId: freeRoom?.id ?? null,
+            startsAt,
+            endsAt,
+            bufferBefore: type.bufferBefore,
+            bufferAfter: type.bufferAfter,
+          },
+          tx as typeof prisma,
+        );
+
+        return tx.appointment.create({
+          data: {
+            clinicId: clinic.id,
+            patientId: patient.id,
+            practitionerId: input.practitionerId,
+            appointmentTypeId: type.id,
+            roomId: freeRoom?.id ?? null,
+            startsAt,
+            endsAt,
+            status: AppointmentStatus.BOOKED,
+            notes: intakeNote || null,
+            ...(input.clientBookingKey
+              ? { clientBookingKey: input.clientBookingKey }
+              : {}),
+            depositCents: deposit.required ? deposit.cents : 0,
+            depositStatus: deposit.required
+              ? DepositStatus.REQUIRED
+              : DepositStatus.NONE,
+            ...(promoPercentOff ? { promoPercentOff } : {}),
+          },
+        });
+      },
     );
-    confirmation = await sendBookingConfirmation(appointment.id);
+    createdId = created.id;
   } catch (err) {
-    console.error("Booking confirmation email failed", err);
-  }
-
-  let depositCheckout: {
-    status: string;
-    depositCents: number;
-    checkoutUrl: string | null;
-    provider?: string;
-    bankTransfer?: {
-      accountName: string;
-      sortCode: string;
-      accountNumber: string;
-      amountPounds: string;
-      reference: string;
-      currency: "GBP";
-    };
-    manageToken?: string;
-  } | null = null;
-  if (deposit.required) {
-    try {
-      const { createDepositCheckout } = await import(
-        "@/modules/billing/deposits"
-      );
-      depositCheckout = await createDepositCheckout({
-        appointmentId: appointment.id,
-      });
-      // Payment rails unavailable after the requirement was resolved — do not
-      // leave the appointment stuck in REQUIRED with no way for the patient
-      // to pay.
-      if (depositCheckout?.status === "unavailable") {
-        await prisma.appointment.update({
-          where: { id: appointment.id },
-          data: {
-            depositStatus: DepositStatus.NONE,
-            depositCents: 0,
-            depositPaidAt: null,
+    if (!isUniqueViolation(err)) throw err;
+    // Concurrent create hit live-slot or clientBookingKey unique index.
+    const recovered =
+      (input.clientBookingKey
+        ? await prisma.appointment.findFirst({
+            where: {
+              clinicId: clinic.id,
+              clientBookingKey: input.clientBookingKey,
+              status: {
+                notIn: [
+                  AppointmentStatus.CANCELLED,
+                  AppointmentStatus.NO_SHOW,
+                ],
+              },
+            },
+            select: { id: true },
+          })
+        : null) ??
+      (await prisma.appointment.findFirst({
+        where: {
+          clinicId: clinic.id,
+          practitionerId: input.practitionerId,
+          startsAt,
+          status: {
+            notIn: [AppointmentStatus.CANCELLED, AppointmentStatus.NO_SHOW],
           },
-        });
-        depositCheckout = {
-          status: "none",
-          depositCents: 0,
-          checkoutUrl: null,
-        };
-      }
-    } catch (err) {
-      console.error("Deposit checkout failed", err);
-      try {
-        await prisma.appointment.update({
-          where: { id: appointment.id },
-          data: {
-            depositStatus: DepositStatus.NONE,
-            depositCents: 0,
-            depositPaidAt: null,
-          },
-        });
-      } catch (clearErr) {
-        console.error("Failed to clear unavailable deposit", clearErr);
-      }
-      depositCheckout = null;
+        },
+        select: { id: true, patientId: true },
+      }));
+    if (!recovered) throw err;
+    // Different patient won the exact slot — surface as conflict.
+    if ("patientId" in recovered && recovered.patientId !== patient.id) {
+      throw conflict("That time was just taken — please pick another slot");
     }
+    return finalizePublicBooking({
+      appointmentId: recovered.id,
+      clinicId: clinic.id,
+      policyText: policy.bookingPolicyText,
+      replay: true,
+    });
   }
 
-  const fresh = await prisma.appointment.findUniqueOrThrow({
-    where: { id: appointment.id },
-    include: {
-      patient: true,
-      practitioner: true,
-      appointmentType: true,
-      room: true,
-      clinic: true,
-    },
-  });
-
-  return {
-    appointment: fresh,
-    deposit: depositCheckout,
+  return finalizePublicBooking({
+    appointmentId: createdId,
+    clinicId: clinic.id,
     policyText: policy.bookingPolicyText,
-    confirmation,
-  };
+    replay: false,
+    practitionerId: input.practitionerId,
+  });
 }
 
 export async function assertNoConflict(
