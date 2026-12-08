@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AppointmentStatus } from "@/generated/prisma/client";
 import { prisma } from "@/server/db";
+import { ensureBookingIdempotencySchema } from "@/server/booking-idempotency-schema";
 import type { AuthContext } from "@/server/auth";
 import { badRequest, conflict, forbidden, notFound } from "@/server/errors";
 import { isLeaveReason } from "@/modules/scheduling/leave-schema";
@@ -120,6 +121,7 @@ export async function createBlock(
   const dayEnd = new Date(date);
   dayEnd.setUTCHours(23, 59, 59, 999);
 
+  await ensureBookingIdempotencySchema(prisma);
   const appointments = await prisma.appointment.findMany({
     where: {
       clinicId: ctx.clinicId,
@@ -129,6 +131,11 @@ export async function createBlock(
       },
       startsAt: { lte: dayEnd },
       endsAt: { gte: dayStart },
+    },
+    select: {
+      id: true,
+      startsAt: true,
+      endsAt: true,
     },
   });
 

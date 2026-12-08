@@ -5,6 +5,10 @@ import {
   InvoiceStatus,
 } from "@/generated/prisma/client";
 import { prisma } from "@/server/db";
+import {
+  ensureBookingIdempotencySchema,
+  isMissingBookingKeyColumn,
+} from "@/server/booking-idempotency-schema";
 import type { AuthContext } from "@/server/auth";
 import { badRequest, conflict, forbidden, notFound } from "@/server/errors";
 import { requirePatient } from "@/modules/patients/service";
@@ -219,6 +223,7 @@ function canSeeVisitClinicalMeta(
 }
 
 export async function getAppointment(ctx: AuthContext, id: string) {
+  await ensureBookingIdempotencySchema(prisma);
   const appointment = await prisma.appointment.findFirst({
     where: { id, clinicId: ctx.clinicId },
     include: {
@@ -269,6 +274,7 @@ export async function createAppointment(
   ctx: AuthContext,
   input: z.infer<typeof createAppointmentSchema>,
 ) {
+  await ensureBookingIdempotencySchema(prisma);
   await requirePatient(ctx.clinicId, input.patientId);
 
   const type = await prisma.appointmentType.findFirst({
@@ -673,50 +679,57 @@ async function createSingleStaffAppointment(
     roomId = free?.id ?? null;
   }
 
-  return withScheduleLocks(
-    prisma,
-    {
-      practitionerId: opts.practitionerId,
-      roomId,
-      clinicId: ctx.clinicId,
-    },
-    async (tx) => {
-      await assertNoConflict(
-        {
-          clinicId: ctx.clinicId,
-          practitionerId: opts.practitionerId,
-          roomId,
-          startsAt: opts.startsAt,
-          endsAt: opts.endsAt,
-          bufferBefore: opts.bufferBefore,
-          bufferAfter: opts.bufferAfter,
-        },
-        tx as typeof prisma,
-      );
+  try {
+    return await withScheduleLocks(
+      prisma,
+      {
+        practitionerId: opts.practitionerId,
+        roomId,
+        clinicId: ctx.clinicId,
+      },
+      async (tx) => {
+        await assertNoConflict(
+          {
+            clinicId: ctx.clinicId,
+            practitionerId: opts.practitionerId,
+            roomId,
+            startsAt: opts.startsAt,
+            endsAt: opts.endsAt,
+            bufferBefore: opts.bufferBefore,
+            bufferAfter: opts.bufferAfter,
+          },
+          tx as typeof prisma,
+        );
 
-      return tx.appointment.create({
-        data: {
-          clinicId: ctx.clinicId,
-          patientId: opts.patientId,
-          practitionerId: opts.practitionerId,
-          appointmentTypeId: opts.appointmentTypeId,
-          locationId: opts.locationId,
-          roomId,
-          startsAt: opts.startsAt,
-          endsAt: opts.endsAt,
-          notes: opts.notes,
-          status: AppointmentStatus.BOOKED,
-          recurrenceGroupId: opts.recurrenceGroupId,
-        },
-        include: {
-          patient: true,
-          practitioner: true,
-          appointmentType: true,
-          room: true,
-        },
-      });
-    },
-  );
+        return tx.appointment.create({
+          data: {
+            clinicId: ctx.clinicId,
+            patientId: opts.patientId,
+            practitionerId: opts.practitionerId,
+            appointmentTypeId: opts.appointmentTypeId,
+            locationId: opts.locationId,
+            roomId,
+            startsAt: opts.startsAt,
+            endsAt: opts.endsAt,
+            notes: opts.notes,
+            status: AppointmentStatus.BOOKED,
+            recurrenceGroupId: opts.recurrenceGroupId,
+          },
+          include: {
+            patient: true,
+            practitioner: true,
+            appointmentType: true,
+            room: true,
+          },
+        });
+      },
+    );
+  } catch (err) {
+    if (isUniqueViolation(err)) {
+      throw conflict("That time was just taken — please pick another slot");
+    }
+    throw err;
+  }
 }
 
 export async function updateAppointmentStatus(
@@ -1266,12 +1279,6 @@ function isUniqueViolation(err: unknown) {
     "code" in err &&
     (err as { code?: string }).code === "P2002"
   );
-}
-
-/** True when Neon has not yet received the booking-idempotency migration. */
-function isMissingBookingKeyColumn(err: unknown) {
-  const msg = err instanceof Error ? err.message : String(err);
-  return /clientBookingKey/i.test(msg) && /does not exist|column/i.test(msg);
 }
 
 type PublicBookDeposit = {

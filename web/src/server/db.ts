@@ -1,4 +1,8 @@
 import { PrismaClient } from "@/generated/prisma/client";
+import {
+  ensureBookingIdempotencySchema,
+  isMissingBookingKeyColumn,
+} from "@/server/booking-idempotency-schema";
 import { rlsAls } from "@/server/rls-als";
 
 const globalForPrisma = globalThis as unknown as {
@@ -139,7 +143,7 @@ function createPrisma() {
   return base.$extends({
     query: {
       async $allOperations({ model, operation, args, query }) {
-        return withNeonRetry(async () => {
+        const runOnce = async () => {
           const store = rlsAls.getStore();
           if (
             !store?.tx ||
@@ -161,6 +165,20 @@ function createPrisma() {
             return query(args);
           }
           return delegate[operation](args);
+        };
+
+        return withNeonRetry(async () => {
+          try {
+            return await runOnce();
+          } catch (err) {
+            // Deployed Prisma client expects clientBookingKey before Neon migrate.
+            // Self-heal once, then retry the same Appointment operation.
+            if (model === "Appointment" && isMissingBookingKeyColumn(err)) {
+              await ensureBookingIdempotencySchema(base);
+              return runOnce();
+            }
+            throw err;
+          }
         });
       },
     },
