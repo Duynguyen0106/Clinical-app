@@ -6,7 +6,7 @@ ADD COLUMN IF NOT EXISTS "clientBookingKey" TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS "Appointment_clientBookingKey_key"
 ON "Appointment" ("clientBookingKey");
 
--- Cancel older exact-slot duplicates so the unique index can apply.
+-- Cancel older open-booking duplicates only (never COMPLETED / IN_PROGRESS).
 WITH ranked AS (
   SELECT
     id,
@@ -15,7 +15,7 @@ WITH ranked AS (
       ORDER BY "createdAt" ASC, id ASC
     ) AS rn
   FROM "Appointment"
-  WHERE status NOT IN ('CANCELLED', 'NO_SHOW')
+  WHERE status IN ('BOOKED', 'CONFIRMED')
 )
 UPDATE "Appointment" AS a
 SET status = 'CANCELLED', "updatedAt" = NOW()
