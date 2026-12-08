@@ -5,7 +5,10 @@ import {
   InvoiceStatus,
 } from "@/generated/prisma/client";
 import { prisma } from "@/server/db";
-import { isMissingBookingKeyColumn } from "@/server/booking-idempotency-schema";
+import {
+  ensureBookingIdempotencySchema,
+  isMissingBookingKeyColumn,
+} from "@/server/booking-idempotency-schema";
 import type { AuthContext } from "@/server/auth";
 import { badRequest, conflict, forbidden, notFound } from "@/server/errors";
 import { requirePatient } from "@/modules/patients/service";
@@ -220,6 +223,7 @@ function canSeeVisitClinicalMeta(
 }
 
 export async function getAppointment(ctx: AuthContext, id: string) {
+  await ensureBookingIdempotencySchema(prisma);
   const appointment = await prisma.appointment.findFirst({
     where: { id, clinicId: ctx.clinicId },
     include: {
@@ -270,6 +274,7 @@ export async function createAppointment(
   ctx: AuthContext,
   input: z.infer<typeof createAppointmentSchema>,
 ) {
+  await ensureBookingIdempotencySchema(prisma);
   await requirePatient(ctx.clinicId, input.patientId);
 
   const type = await prisma.appointmentType.findFirst({

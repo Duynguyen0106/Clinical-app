@@ -2,8 +2,32 @@ import type { PrismaClient } from "@/generated/prisma/client";
 
 /** Detect Prisma/Postgres errors for the undeployed clientBookingKey column. */
 export function isMissingBookingKeyColumn(err: unknown) {
-  const msg = err instanceof Error ? err.message : String(err);
-  return /clientBookingKey/i.test(msg) && /does not exist|column/i.test(msg);
+  const chunks: string[] = [];
+  const walk = (value: unknown, depth = 0) => {
+    if (value == null || depth > 4) return;
+    if (typeof value === "string") {
+      chunks.push(value);
+      return;
+    }
+    if (value instanceof Error) {
+      chunks.push(value.message);
+      walk((value as { cause?: unknown }).cause, depth + 1);
+      return;
+    }
+    if (typeof value === "object") {
+      const obj = value as Record<string, unknown>;
+      for (const key of ["message", "code", "meta", "detail", "hint"]) {
+        if (key in obj) walk(obj[key], depth + 1);
+      }
+    }
+  };
+  walk(err);
+  const msg = chunks.join(" | ");
+  return (
+    (/clientBookingKey/i.test(msg) &&
+      /does not exist|column|unknown/i.test(msg)) ||
+    (/42703/.test(msg) && /clientBookingKey/i.test(msg))
+  );
 }
 
 let ensurePromise: Promise<boolean> | null = null;
@@ -29,7 +53,7 @@ export async function ensureBookingIdempotencySchema(
 async function applyBookingIdempotencySchema(prisma: PrismaClient) {
   // Fast path — column already present.
   try {
-    await prisma.$executeRaw`SELECT "clientBookingKey" FROM "Appointment" LIMIT 0`;
+    await prisma.$queryRaw`SELECT "clientBookingKey" FROM "Appointment" LIMIT 1`;
     return true;
   } catch (err) {
     if (!isMissingBookingKeyColumn(err)) throw err;
