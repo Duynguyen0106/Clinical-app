@@ -3857,12 +3857,17 @@ button.cal-block-btn:focus-visible {
   }
 
   .cal-toolbar-nav {
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
-    gap: 0.2rem;
+    grid-template-columns: auto auto 1fr;
+    gap: 0.35rem;
   }
 
   .cal-date-label {
-    font-size: 0.95rem;
+    grid-column: 1 / -1;
+    order: -1;
+    font-size: 1rem;
+    overflow: visible;
+    text-overflow: unset;
+    white-space: normal;
   }
 
   .cal-day-strip {
