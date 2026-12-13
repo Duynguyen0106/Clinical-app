@@ -40,6 +40,8 @@ export const viewport: Viewport = {
   themeColor: BRAND.colours.forest,
   width: "device-width",
   initialScale: 1,
+  // Required for env(safe-area-inset-*) on iPhone notch / home indicator.
+  viewportFit: "cover",
 };
 
 export default function RootLayout({
