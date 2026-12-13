@@ -682,7 +682,7 @@ function PatientsPageInner() {
                 </ul>
               </div>
             ) : null}
-            <div className="home-cta">
+            <div className="home-cta patient-edit-cta book-cta-bar">
               <button
                 type="button"
                 className="btn-primary"

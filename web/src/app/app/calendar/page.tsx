@@ -980,13 +980,15 @@ export default function CalendarPage() {
               >
                 Day
               </button>
-              <button
-                type="button"
-                className={`btn-sm ${viewMode === "week" ? "btn-secondary" : "btn-ghost"}`}
-                onClick={() => setViewMode("week")}
-              >
-                Week
-              </button>
+              {!isNarrow ? (
+                <button
+                  type="button"
+                  className={`btn-sm ${viewMode === "week" ? "btn-secondary" : "btn-ghost"}`}
+                  onClick={() => setViewMode("week")}
+                >
+                  Week
+                </button>
+              ) : null}
             </div>
             <div className="cal-toolbar-nav">
               <button
@@ -1214,9 +1216,6 @@ export default function CalendarPage() {
             </div>
           ) : null}
 
-          {viewMode === "week" && isNarrow ? (
-            <p className="cal-swipe-hint muted">Swipe sideways to see the full week</p>
-          ) : null}
         </div>
         {error ? (
           <p className="form-error">

@@ -3818,6 +3818,7 @@ button.cal-block-btn:focus-visible {
   .today-grid,
   .visit-layout {
     grid-template-columns: 1fr;
+    min-height: 0;
   }
 
   .apt-row {
@@ -4634,7 +4635,7 @@ button.cal-block-btn:focus-visible {
   .sheet-actions .btn-sm,
   .sheet-actions .btn-ghost,
   .sheet-actions .btn-primary,
-  .calendar-toolbar .btn-sm,
+  .cal-toolbar .btn-sm,
   .week-nav .btn-sm,
   .view-toggle button,
   .money-row .apt-actions .btn-sm,
@@ -4654,6 +4655,42 @@ button.cal-block-btn:focus-visible {
 
   .money-row .apt-actions .btn-sm {
     width: 100%;
+  }
+
+  .money-row .money-pay-methods {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.45rem;
+  }
+
+  .money-row .money-pay-methods .btn-sm {
+    width: 100%;
+    min-height: 2.65rem;
+  }
+
+  .apt-overflow-menu {
+    flex: 1 1 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.4rem;
+  }
+
+  .apt-overflow-menu .btn-sm {
+    min-height: 2.65rem;
+    width: 100%;
+  }
+
+  .patient-edit-cta {
+    position: sticky;
+    bottom: calc(4.25rem + env(safe-area-inset-bottom, 0px));
+    z-index: 5;
+    margin-top: 0.75rem;
+  }
+
+  .patient-edit-cta .btn-primary {
+    width: 100%;
+    min-height: 2.65rem;
   }
 
   .inline-row .field {
