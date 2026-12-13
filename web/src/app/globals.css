@@ -2022,6 +2022,24 @@ h3 {
   .team-reg-row {
     grid-template-columns: 1fr;
   }
+
+  .hours-row {
+    grid-template-columns: 1fr;
+    gap: 0.4rem;
+    padding: 0.65rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--surface-solid) 88%, white);
+  }
+
+  .hours-day {
+    font-weight: 650;
+  }
+
+  .hours-row input[type="time"] {
+    width: 100%;
+    min-height: 2.65rem;
+  }
 }
 
 .colour-swatches {
@@ -3033,7 +3051,7 @@ h3 {
   bottom: 0;
   z-index: 5;
   margin: 0.25rem -0.25rem 0;
-  padding: 0.75rem 0.25rem 0.15rem;
+  padding: 0.75rem 0.25rem calc(0.35rem + env(safe-area-inset-bottom, 0px));
   background: linear-gradient(
     180deg,
     color-mix(in srgb, var(--surface) 0%, transparent) 0%,
@@ -3328,7 +3346,8 @@ button.cal-block-btn:focus-visible {
 
 .sheet-card {
   width: min(560px, 100%);
-  max-height: min(92vh, 900px);
+  max-height: min(92dvh, 900px);
+  max-height: min(92vh, 900px); /* fallback when dvh unsupported */
   overflow: auto;
   background: var(--surface-solid);
   border: 1px solid var(--line);
@@ -3337,6 +3356,12 @@ button.cal-block-btn:focus-visible {
   display: grid;
   gap: 0.75rem;
   box-shadow: 0 18px 50px rgba(12, 28, 24, 0.18);
+}
+
+@supports (height: 100dvh) {
+  .sheet-card {
+    max-height: min(92dvh, 900px);
+  }
 }
 
 .sheet-actions {
@@ -3793,6 +3818,7 @@ button.cal-block-btn:focus-visible {
   .today-grid,
   .visit-layout {
     grid-template-columns: 1fr;
+    min-height: 0;
   }
 
   .apt-row {
@@ -3832,12 +3858,17 @@ button.cal-block-btn:focus-visible {
   }
 
   .cal-toolbar-nav {
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
-    gap: 0.2rem;
+    grid-template-columns: auto auto 1fr;
+    gap: 0.35rem;
   }
 
   .cal-date-label {
-    font-size: 0.95rem;
+    grid-column: 1 / -1;
+    order: -1;
+    font-size: 1rem;
+    overflow: visible;
+    text-overflow: unset;
+    white-space: normal;
   }
 
   .cal-day-strip {
@@ -3845,10 +3876,11 @@ button.cal-block-btn:focus-visible {
   }
 
   .cal-day-chip {
-    padding: 0.3rem 0.1rem;
+    padding: 0.45rem 0.15rem;
     border-radius: 10px;
     width: 100%;
     min-width: 0;
+    min-height: 2.75rem;
   }
 
   .cal-day-chip-dow {
@@ -3856,7 +3888,7 @@ button.cal-block-btn:focus-visible {
   }
 
   .cal-day-chip-num {
-    font-size: 0.88rem;
+    font-size: 0.92rem;
   }
 
   .week-grid {
@@ -4502,6 +4534,17 @@ button.cal-block-btn:focus-visible {
     padding: 0.65rem 1rem 1.25rem;
   }
 
+  /* Prevent iOS Safari zoom-on-focus while the tab shell is active (≤960). */
+  .field input,
+  .field select,
+  .field textarea,
+  input.field,
+  select.field,
+  textarea.field,
+  .hours-row input[type="time"] {
+    font-size: 16px;
+  }
+
   .panel {
     padding: 0.95rem 1rem;
     border-radius: 14px;
@@ -4524,6 +4567,10 @@ button.cal-block-btn:focus-visible {
   .settings-grid,
   .pay-layout {
     grid-template-columns: 1fr;
+  }
+
+  .visit-layout {
+    min-height: 0;
   }
 
   .apt-row {
@@ -4575,9 +4622,79 @@ button.cal-block-btn:focus-visible {
 
   .sheet-card {
     width: 100%;
+    max-height: min(92dvh, 100%);
     max-height: min(92vh, 100%);
     border-radius: 18px 18px 0 0;
     padding: 1rem 1rem calc(1.1rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  @supports (height: 100dvh) {
+    .sheet-card {
+      max-height: min(92dvh, 100%);
+    }
+  }
+
+  /* Fat-finger targets for sheets, toolbars, and payment chips */
+  .sheet-actions .btn,
+  .sheet-actions .btn-sm,
+  .sheet-actions .btn-ghost,
+  .sheet-actions .btn-primary,
+  .cal-toolbar .btn-sm,
+  .week-nav .btn-sm,
+  .view-toggle button,
+  .money-row .apt-actions .btn-sm,
+  .next-up-actions .btn-sm {
+    min-height: 2.65rem;
+  }
+
+  .sheet-actions {
+    gap: 0.55rem;
+  }
+
+  .money-row .apt-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+  }
+
+  .money-row .apt-actions .btn-sm {
+    width: 100%;
+  }
+
+  .money-row .money-pay-methods {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.45rem;
+  }
+
+  .money-row .money-pay-methods .btn-sm {
+    width: 100%;
+    min-height: 2.65rem;
+  }
+
+  .apt-overflow-menu {
+    flex: 1 1 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.4rem;
+  }
+
+  .apt-overflow-menu .btn-sm {
+    min-height: 2.65rem;
+    width: 100%;
+  }
+
+  .patient-edit-cta {
+    position: sticky;
+    bottom: calc(4.25rem + env(safe-area-inset-bottom, 0px));
+    z-index: 5;
+    margin-top: 0.75rem;
+  }
+
+  .patient-edit-cta .btn-primary {
+    width: 100%;
+    min-height: 2.65rem;
   }
 
   .inline-row .field {
@@ -5094,7 +5211,7 @@ button.cal-block-btn:focus-visible {
   bottom: 0;
   z-index: 5;
   margin: 0.25rem -0.25rem 0;
-  padding: 0.75rem 0.25rem 0.15rem;
+  padding: 0.75rem 0.25rem calc(0.35rem + env(safe-area-inset-bottom, 0px));
   background: linear-gradient(
     180deg,
     color-mix(in srgb, var(--surface) 0%, transparent) 0%,

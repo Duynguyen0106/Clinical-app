@@ -426,7 +426,7 @@ function PatientsPageInner() {
             placeholder={
               isPractitioner
                 ? "Search anyone you’ve seen"
-                : "Search name, email, phone, NHS number"
+                : "Search name, email, phone, NHS"
             }
             value={q}
             onChange={(e) => setQ(e.target.value)}
@@ -682,7 +682,7 @@ function PatientsPageInner() {
                 </ul>
               </div>
             ) : null}
-            <div className="home-cta">
+            <div className="home-cta patient-edit-cta book-cta-bar">
               <button
                 type="button"
                 className="btn-primary"

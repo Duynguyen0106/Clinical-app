@@ -12,7 +12,6 @@ import {
   LayoutDashboard,
   ListTodo,
   LogOut,
-  Menu,
   MoreHorizontal,
   Settings,
   Stethoscope,
@@ -366,16 +365,6 @@ export function AppShell({
       <div className="app-main">
         <header className="app-header">
           <div className="app-header-lead">
-            <button
-              type="button"
-              className="mobile-menu-btn"
-              aria-expanded={menuOpen}
-              aria-controls={menuId}
-              onClick={() => setMenuOpen((o) => !o)}
-            >
-              {menuOpen ? <X size={20} aria-hidden /> : <Menu size={20} aria-hidden />}
-              <span className="sr-only">{menuOpen ? "Close menu" : "Open menu"}</span>
-            </button>
             <div className="app-header-copy">
               <h1>{title}</h1>
               {subtitle ? <p className="app-subtitle">{subtitle}</p> : null}

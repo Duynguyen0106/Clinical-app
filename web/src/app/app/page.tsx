@@ -481,7 +481,7 @@ export default function TodayPage() {
                                 {rowMenuId === apt.id ? "Less" : "More"}
                               </button>
                               {rowMenuId === apt.id ? (
-                                <>
+                                <div className="apt-overflow-menu">
                                   {showOpenInOverflow ? (
                                     <button
                                       type="button"
@@ -521,7 +521,7 @@ export default function TodayPage() {
                                       Cancel
                                     </button>
                                   ) : null}
-                                </>
+                                </div>
                               ) : null}
                             </>
                           ) : null}
