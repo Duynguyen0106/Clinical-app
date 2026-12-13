@@ -426,7 +426,7 @@ function PatientsPageInner() {
             placeholder={
               isPractitioner
                 ? "Search anyone you’ve seen"
-                : "Search name, email, phone, NHS number"
+                : "Search name, email, phone, NHS"
             }
             value={q}
             onChange={(e) => setQ(e.target.value)}
