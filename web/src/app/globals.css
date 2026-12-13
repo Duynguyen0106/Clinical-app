@@ -4569,6 +4569,10 @@ button.cal-block-btn:focus-visible {
     grid-template-columns: 1fr;
   }
 
+  .visit-layout {
+    min-height: 0;
+  }
+
   .apt-row {
     grid-template-columns: 52px 1fr;
     gap: 0.65rem;
