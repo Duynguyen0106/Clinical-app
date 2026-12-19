@@ -81,7 +81,7 @@ async function generateSlotsForPractitioner(args: {
       },
       select: { startsAt: true, endsAt: true },
     }),
-    loadExceptions(practitioner.id, fromUtc, toUtc),
+    loadExceptions(practitioner.id, fromUtc, toUtc, args.timeZone),
   ]);
 
   const rules =

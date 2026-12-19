@@ -139,6 +139,76 @@ describe("isWindowAvailable clinic timezone", () => {
     );
   });
 
+  it("full-day block (null minutes) rejects every hour inside open hours", () => {
+    const startsAt = new Date("2026-10-20T08:00:00.000Z"); // Tue 09:00 London
+    const startMinute = clinicMinutesFromMidnight(startsAt, TZ);
+    assert.equal(
+      isWindowAvailable({
+        day: startsAt,
+        startMinute,
+        endMinute: startMinute + 40,
+        rules: RULES,
+        exceptions: [
+          {
+            date: new Date("2026-10-20T00:00:00.000Z"),
+            isAvailable: false,
+            startMinute: null,
+            endMinute: null,
+          },
+        ],
+        timeZone: TZ,
+      }),
+      false,
+    );
+  });
+
+  it("full-day block still applies to evening open hours (19:00 London)", () => {
+    const eveningRules = [
+      { dayOfWeek: 2, startMinute: 9 * 60, endMinute: 20 * 60 },
+    ];
+    const startsAt = new Date("2026-10-20T18:00:00.000Z"); // Tue 19:00 BST
+    assert.equal(clinicMinutesFromMidnight(startsAt, TZ), 19 * 60);
+    assert.equal(
+      isWindowAvailable({
+        day: startsAt,
+        startMinute: 19 * 60,
+        endMinute: 19 * 60 + 30,
+        rules: eveningRules,
+        exceptions: [
+          {
+            date: new Date("2026-10-20T00:00:00.000Z"),
+            isAvailable: false,
+            startMinute: null,
+            endMinute: null,
+          },
+        ],
+        timeZone: TZ,
+      }),
+      false,
+    );
+  });
+
+  it("midnight-ending window still overlaps a full-day block", () => {
+    assert.equal(
+      isWindowAvailable({
+        day: new Date("2026-10-20T22:30:00.000Z"),
+        startMinute: 23 * 60 + 30,
+        endMinute: 0,
+        rules: [{ dayOfWeek: 2, startMinute: 0, endMinute: 24 * 60 }],
+        exceptions: [
+          {
+            date: new Date("2026-10-20T00:00:00.000Z"),
+            isAvailable: false,
+            startMinute: null,
+            endMinute: null,
+          },
+        ],
+        timeZone: TZ,
+      }),
+      false,
+    );
+  });
+
   it("calendar cell hour matches clinic-local wall time (not browser TZ)", () => {
     const londonNine = new Date("2026-10-20T08:00:00.000Z");
     const day = clinicLocalDateTime("2026-10-20", 0, TZ);

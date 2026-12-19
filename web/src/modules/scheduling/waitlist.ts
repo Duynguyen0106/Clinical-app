@@ -135,6 +135,18 @@ export async function offerSlotToWaitlist(opts: {
     return { offered: false as const, entry: null };
   }
 
+  try {
+    const { assertWithinAvailability } = await import("./availability");
+    await assertWithinAvailability({
+      clinicId: opts.clinicId,
+      practitionerId: opts.practitionerId,
+      startsAt: opts.startsAt,
+      endsAt: opts.endsAt,
+    });
+  } catch {
+    return { offered: false as const, entry: null };
+  }
+
   const offerExpiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000);
   const updated = await prisma.waitlistEntry.update({
     where: { id: match.id },
@@ -242,6 +254,14 @@ export async function acceptWaitlistOfferForClinic(
         });
         throw badRequest("Offer expired — patient returned to waitlist");
       }
+
+      const { assertWithinAvailability } = await import("./availability");
+      await assertWithinAvailability({
+        clinicId,
+        practitionerId,
+        startsAt: locked.offeredStartsAt,
+        endsAt: locked.offeredEndsAt,
+      });
 
       await assertNoConflict(
         {
