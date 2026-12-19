@@ -70,6 +70,27 @@ export function appointmentOccupiesSlot(status: string): boolean {
   return OCCUPYING.has(status.toUpperCase());
 }
 
+/**
+ * Whether a diary hour cell is covered by a block.
+ * All-day blocks store null minutes and must cover every hour, including
+ * open hours outside 08:00–18:00 (e.g. evening clinic times).
+ */
+export function blockCoversHour(
+  block: {
+    date: string;
+    startMinute: number | null;
+    endMinute: number | null;
+  },
+  dayKey: string,
+  hour: number,
+): boolean {
+  if (block.date.slice(0, 10) !== dayKey) return false;
+  if (block.startMinute == null && block.endMinute == null) return true;
+  const hStart = Math.floor((block.startMinute ?? 0) / 60);
+  const hEnd = Math.ceil((block.endMinute ?? 24 * 60) / 60);
+  return hour >= hStart && hour < hEnd;
+}
+
 /** Bookable start offsets within an hour (matches SLOT_STEP_MINUTES). */
 export const QUARTER_MINUTES = [0, 15, 30, 45] as const;
 export type QuarterMinute = (typeof QUARTER_MINUTES)[number];

@@ -5,8 +5,10 @@ import type { AuthContext } from "@/server/auth";
 import { badRequest, conflict, forbidden, notFound } from "@/server/errors";
 import { isLeaveReason } from "@/modules/scheduling/leave-schema";
 import {
+  addClinicCalendarDays,
   clinicDateKey,
   clinicDayOfWeek,
+  clinicLocalDateTime,
   clinicMinutesFromMidnight,
   utcDateKey,
 } from "./clinic-time";
@@ -114,11 +116,16 @@ export async function createBlock(
   const startMinute = input.startMinute ?? null;
   const endMinute = input.endMinute ?? null;
 
-  // Reject if an appointment overlaps the block window
-  const dayStart = new Date(date);
-  dayStart.setUTCHours(0, 0, 0, 0);
-  const dayEnd = new Date(date);
-  dayEnd.setUTCHours(23, 59, 59, 999);
+  const clinic = await prisma.clinic.findFirst({
+    where: { id: ctx.clinicId },
+    select: { timezone: true },
+  });
+  const timeZone = clinic?.timezone ?? "Europe/London";
+
+  // Clinic-local day bounds — UTC midnight windows miss evening/morning
+  // appointments when the clinic is not on UTC.
+  const dayStart = clinicLocalDateTime(input.date, 0, timeZone);
+  const dayEnd = addClinicCalendarDays(dayStart, 1, timeZone);
 
   const appointments = await prisma.appointment.findMany({
     where: {
@@ -127,16 +134,10 @@ export async function createBlock(
       status: {
         notIn: [AppointmentStatus.CANCELLED, AppointmentStatus.NO_SHOW],
       },
-      startsAt: { lte: dayEnd },
-      endsAt: { gte: dayStart },
+      startsAt: { lt: dayEnd },
+      endsAt: { gt: dayStart },
     },
   });
-
-  const clinic = await prisma.clinic.findFirst({
-    where: { id: ctx.clinicId },
-    select: { timezone: true },
-  });
-  const timeZone = clinic?.timezone ?? "Europe/London";
 
   for (const apt of appointments) {
     // Block minutes are clinic-local; compare appointments in the same zone.
@@ -191,24 +192,37 @@ export async function deleteBlock(ctx: AuthContext, id: string) {
   return { ok: true };
 }
 
-/** Load exceptions for a practitioner between from/to (inclusive dates). */
+/** Load exceptions for a practitioner between from/to (inclusive clinic dates). */
 export async function loadExceptions(
   practitionerId: string,
   from: Date,
   to: Date,
+  timeZone = "Europe/London",
 ) {
   return prisma.availabilityException.findMany({
     where: {
       practitionerId,
-      date: { gte: startOfUtcDay(from), lte: startOfUtcDay(to) },
+      date: {
+        gte: parseDateOnly(clinicDateKey(from, timeZone)),
+        lte: parseDateOnly(clinicDateKey(to, timeZone)),
+      },
     },
   });
 }
 
-function startOfUtcDay(d: Date) {
-  return new Date(
-    Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
-  );
+/** Clinic-local start/end minutes; overnight windows end at 24:00 on the start day. */
+export function availabilityWindowMinutes(
+  startsAt: Date,
+  endsAt: Date,
+  timeZone: string,
+) {
+  const startMinute = clinicMinutesFromMidnight(startsAt, timeZone);
+  const sameDay =
+    clinicDateKey(startsAt, timeZone) === clinicDateKey(endsAt, timeZone);
+  const endMinute = sameDay
+    ? clinicMinutesFromMidnight(endsAt, timeZone)
+    : 24 * 60;
+  return { startMinute, endMinute };
 }
 
 /**
@@ -241,7 +255,12 @@ export function isWindowAvailable(args: {
   for (const b of blocked) {
     const bStart = b.startMinute ?? 0;
     const bEnd = b.endMinute ?? 24 * 60;
-    if (args.startMinute < bEnd && args.endMinute > bStart) {
+    // endMinute 0 with a positive start is a midnight wrap — treat as 24:00.
+    const windowEnd =
+      args.endMinute === 0 && args.startMinute > 0
+        ? 24 * 60
+        : args.endMinute;
+    if (args.startMinute < bEnd && windowEnd > bStart) {
       return false;
     }
   }
@@ -281,10 +300,14 @@ export async function assertWithinAvailability(args: {
     practitioner.id,
     args.startsAt,
     args.endsAt,
+    timeZone,
   );
 
-  const startMinute = clinicMinutesFromMidnight(args.startsAt, timeZone);
-  const endMinute = clinicMinutesFromMidnight(args.endsAt, timeZone);
+  const { startMinute, endMinute } = availabilityWindowMinutes(
+    args.startsAt,
+    args.endsAt,
+    timeZone,
+  );
 
   const key = clinicDateKey(args.startsAt, timeZone);
   for (const b of exceptions.filter((e) => !e.isAvailable)) {
@@ -295,6 +318,25 @@ export async function assertWithinAvailability(args: {
       throw conflict(
         "Practitioner is unavailable (leave or blocked time)",
       );
+    }
+  }
+
+  // Overnight remainder on the end date (e.g. 23:30–00:20).
+  if (
+    clinicDateKey(args.endsAt, timeZone) !== key &&
+    clinicMinutesFromMidnight(args.endsAt, timeZone) > 0
+  ) {
+    const endKey = clinicDateKey(args.endsAt, timeZone);
+    const remEnd = clinicMinutesFromMidnight(args.endsAt, timeZone);
+    for (const b of exceptions.filter((e) => !e.isAvailable)) {
+      if (utcDateKey(b.date) !== endKey) continue;
+      const bStart = b.startMinute ?? 0;
+      const bEnd = b.endMinute ?? 24 * 60;
+      if (0 < bEnd && remEnd > bStart) {
+        throw conflict(
+          "Practitioner is unavailable (leave or blocked time)",
+        );
+      }
     }
   }
 

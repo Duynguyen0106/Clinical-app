@@ -10,6 +10,7 @@ import { PatientPrepPanel } from "@/components/PatientPrepPanel";
 import { PatientLookup } from "@/components/PatientLookup";
 import {
   appointmentOccupiesSlot,
+  blockCoversHour,
   calendarEventStatusClass,
   diaryHoursFromRules,
   humanStatusLabel,
@@ -110,14 +111,6 @@ function sameDayHour(
     clinicDateKey(s, timeZone) === clinicDateKey(day, timeZone) &&
     Math.floor(clinicMinutesFromMidnight(s, timeZone) / 60) === hour
   );
-}
-
-function blockCoversHour(b: Block, dayKey: string, hour: number) {
-  if (b.date.slice(0, 10) !== dayKey) return false;
-  if (b.startMinute == null) return hour >= 8 && hour < 18;
-  const hStart = Math.floor((b.startMinute ?? 0) / 60);
-  const hEnd = Math.ceil((b.endMinute ?? 24 * 60) / 60);
-  return hour >= hStart && hour < hEnd;
 }
 
 export default function CalendarPage() {
@@ -533,6 +526,40 @@ export default function CalendarPage() {
     }
     // All-practitioners view: closed only when nobody works this hour
     return !list.some((p) => practitionerOpenAt(p.id, day, hour));
+  }
+
+  function practitionerBlockedAt(
+    practitionerId: string,
+    day: Date,
+    hour: number,
+  ): boolean {
+    const dayKey = clinicDateKey(day, timeZone);
+    return blocks.some(
+      (b) =>
+        b.practitioner.id === practitionerId &&
+        blockCoversHour(b, dayKey, hour),
+    );
+  }
+
+  /** True when every open practitioner that hour is covered by a block. */
+  function cellFullyBlocked(day: Date, hour: number): boolean {
+    if (cellClosed(day, hour)) return false;
+    const list = catalog?.practitioners ?? [];
+    const relevant = filterPractitionerId
+      ? list.filter((p) => p.id === filterPractitionerId)
+      : list;
+    const open = relevant.filter((p) => practitionerOpenAt(p.id, day, hour));
+    return (
+      open.length > 0 &&
+      open.every((p) => practitionerBlockedAt(p.id, day, hour))
+    );
+  }
+
+  function dayFullyBlocked(day: Date): boolean {
+    if (hours.every((h) => cellClosed(day, h))) return false;
+    return hours.every(
+      (h) => cellClosed(day, h) || cellFullyBlocked(day, h),
+    );
   }
 
   function openBookSheet(opts?: {
@@ -1190,6 +1217,7 @@ export default function CalendarPage() {
                   clinicDateKey(day, timeZone) ===
                   clinicDateKey(new Date(), timeZone);
                 const dayClosed = hours.every((h) => cellClosed(day, h));
+                const dayBlocked = dayFullyBlocked(day);
                 return (
                   <button
                     key={day.toISOString()}
@@ -1198,8 +1226,14 @@ export default function CalendarPage() {
                     aria-selected={chipSelected}
                     className={`cal-day-chip ${chipSelected ? "active" : ""} ${
                       isToday ? "is-today" : ""
-                    } ${dayClosed ? "is-closed" : ""}`}
-                    title={dayClosed ? "Closed — outside open hours" : undefined}
+                    } ${dayClosed || dayBlocked ? "is-closed" : ""}`}
+                    title={
+                      dayClosed
+                        ? "Closed — outside open hours"
+                        : dayBlocked
+                          ? "Blocked for the day"
+                          : undefined
+                    }
                     onClick={() => {
                       setViewMode("day");
                       setDayFocus(startOfClinicDay(day, timeZone));
@@ -1240,11 +1274,20 @@ export default function CalendarPage() {
           <div className="week-corner" />
           {days.map((day) => {
             const dayClosed = hours.every((h) => cellClosed(day, h));
+            const dayBlocked = dayFullyBlocked(day);
             return (
               <div
                 key={day.toISOString()}
-                className={`week-day-head ${dayClosed ? "week-day-closed" : ""}`}
-                title={dayClosed ? "Closed — outside open hours" : undefined}
+                className={`week-day-head ${
+                  dayClosed || dayBlocked ? "week-day-closed" : ""
+                }`}
+                title={
+                  dayClosed
+                    ? "Closed — outside open hours"
+                    : dayBlocked
+                      ? "Blocked — full-day diary block covers open hours"
+                      : undefined
+                }
               >
                 <strong>{format(day, "EEE")}</strong>
                 <span className="week-day-full">{format(day, "d MMM")}</span>
@@ -1253,6 +1296,8 @@ export default function CalendarPage() {
                 </span>
                 {dayClosed ? (
                   <span className="week-day-closed-tag">Closed</span>
+                ) : dayBlocked ? (
+                  <span className="week-day-closed-tag">Blocked</span>
                 ) : null}
               </div>
             );
@@ -1269,14 +1314,28 @@ export default function CalendarPage() {
                 const cellBlocks = blocks.filter((b) =>
                   blockCoversHour(b, dayKey, hour),
                 );
-                const closed = cellClosed(day, hour);
+                const hoursClosed = cellClosed(day, hour);
+                const fullyBlocked = cellFullyBlocked(day, hour);
+                const closed = hoursClosed || fullyBlocked;
                 const freePracId =
                   canEditSchedule && !closed
                     ? pickFreePractitioner(day, hour, filterPractitionerId || null)
                     : null;
                 const canBookHere = Boolean(canEditSchedule && freePracId);
-                const canDropMove =
-                  Boolean(canEditSchedule && !closed && draggingId);
+                const draggingApt = draggingId
+                  ? appointments.find((a) => a.id === draggingId)
+                  : null;
+                const dropBlocked = Boolean(
+                  draggingApt &&
+                    practitionerBlockedAt(
+                      draggingApt.practitioner.id,
+                      day,
+                      hour,
+                    ),
+                );
+                const canDropMove = Boolean(
+                  canEditSchedule && !hoursClosed && !dropBlocked && draggingId,
+                );
                 const hourLabel = String(hour).padStart(2, "0");
                 return (
                   <div
@@ -1296,7 +1355,7 @@ export default function CalendarPage() {
                             : `${format(day, "EEE d MMM")} ${hourLabel}:00`
                     }
                     onDragOver={(e) => {
-                      if (!canEditSchedule || closed) return;
+                      if (!canEditSchedule || hoursClosed || dropBlocked) return;
                       e.preventDefault();
                       const minute = quarterFromPointer(e, e.currentTarget);
                       const next = { dayKey, hour, minute };
@@ -1317,7 +1376,7 @@ export default function CalendarPage() {
                       );
                     }}
                     onDrop={(e) => {
-                      if (!canEditSchedule || closed) return;
+                      if (!canEditSchedule || hoursClosed || dropBlocked) return;
                       e.preventDefault();
                       const id =
                         e.dataTransfer.getData("text/appointment-id") ||
@@ -1330,7 +1389,7 @@ export default function CalendarPage() {
                     onClick={(e) => {
                       // Touch-friendly move: tap appointment, then tap where
                       // in the hour cell you want (:00 / :15 / :30 / :45).
-                      if (draggingId && !closed) {
+                      if (draggingId && !hoursClosed && !dropBlocked) {
                         const minute = quarterFromPointer(e, e.currentTarget);
                         void reschedule(draggingId, day, hour, minute);
                         setDraggingId(null);
@@ -1343,7 +1402,7 @@ export default function CalendarPage() {
                     onKeyDown={(e) => {
                       if (e.key !== "Enter" && e.key !== " ") return;
                       e.preventDefault();
-                      if (draggingId && !closed) {
+                      if (draggingId && !hoursClosed && !dropBlocked) {
                         void reschedule(draggingId, day, hour);
                         setDraggingId(null);
                         setDropQuarter(null);
@@ -1373,7 +1432,7 @@ export default function CalendarPage() {
                         })}
                       </div>
                     ) : null}
-                    {closed &&
+                    {hoursClosed &&
                     cellAppts.length === 0 &&
                     cellBlocks.length === 0 ? (
                       <div className="cal-closed" title="Outside open hours">
